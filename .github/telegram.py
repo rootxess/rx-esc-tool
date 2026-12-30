@@ -44,7 +44,7 @@ def main():
     if not os.environ.get("TELEGRAM_BOT_TOKEN"): sys.exit("В настройках репозитория нет секрета TELEGRAM_BOT_TOKEN")
     release = json.loads(pathlib.Path("release.json").read_text("utf-8"))
     url = release["html_url"]
-    links = f"📦 [Выпуск на GitHub]({url})\n[Страница проекта]({url.split('/releases/')[0]})"
+    links = f"📦 [Выпуск на GitHub]({url})\n💻 [Страница проекта]({url.split('/releases/')[0]})"
     caption, message = split(release["name"] or release["tag_name"], f"{(release['body'] or '').strip()}\n\n{links}")
     if os.environ.get("POST"):
         if message: sys.exit("Текст не помещается в подпись к файлу, поправьте описание выпуска")
