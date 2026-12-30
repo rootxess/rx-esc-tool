@@ -41,7 +41,9 @@ def main():
     files = list(pathlib.Path(sys.argv[1]).glob("*.apk"))
     if len(files) != 1: sys.exit(f"В выпуске должен быть один APK, найдено: {len(files)}")
     release = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text("utf-8"))["release"]
-    caption, message = split(release["name"] or release["tag_name"], f"{release['body'] or ''}\n\n{release['html_url']}")
+    url = release["html_url"]
+    links = f"Выпуск: {url}\nПроект: {url.split('/releases/')[0]}"
+    caption, message = split(release["name"] or release["tag_name"], f"{(release['body'] or '').strip()}\n\n{links}")
     where = {"chat_id": os.environ["CHAT"], "message_thread_id": os.environ["TOPIC"], "parse_mode": "HTML"}
     post = call("sendDocument", {**where, "caption": caption}, files[0])
     if message: call("sendMessage", {**where, "text": message})
