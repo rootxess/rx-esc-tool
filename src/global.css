@@ -1,0 +1,35 @@
+@import 'tailwindcss';
+@import 'uniwind';
+@import 'heroui-native/styles';
+
+/* Фон «графит». Чёрный фон подменяет часть цветов в src/look.ts. */
+@theme {
+  --font-normal: 'GoogleSans_400Regular';
+  --font-medium: 'GoogleSans_500Medium';
+  --font-semibold: 'GoogleSans_600SemiBold';
+  --font-bold: 'GoogleSans_700Bold';
+}
+
+@layer theme {
+  :root {
+    @variant dark {
+      --background: #0b0c0e;
+      --foreground: #fcfcfc;
+      --surface: #18181b;
+      --surface-secondary: #232325;
+      --surface-tertiary: #27272a;
+      --overlay: #232325;
+      --muted: #a1a1aa;
+      --default: #27272a;
+      --accent: #f2a65a;
+      --accent-foreground: #0b0c0e;
+      --success: #4ade80;
+      --warning: #ffd08a;
+      --danger: #ff8f86;
+      --danger-foreground: #0b0c0e;
+      --segment: #46464c;
+      --separator: #2c2c30;
+      --border: #2c2c30;
+    }
+  }
+}

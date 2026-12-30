@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["com.rootxess.escble.EscBleModule", "com.rootxess.escble.EscAppModule"] }
+}

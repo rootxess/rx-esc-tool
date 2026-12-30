@@ -1,0 +1,67 @@
+# Зависимости
+node_modules/
+
+# Сборка
+.expo/
+expo-env.d.ts
+src/uniwind.d.ts
+*.tsbuildinfo
+/android/
+/ios/
+/dist/
+/modules/**/build/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.idsig
+
+# Ключи и пароли
+.env*
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.pem
+*.key
+key.properties
+keystore.properties
+credentials.json
+google-services.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Редактор, система, помощники
+.idea/
+.vscode/
+.claude/
+.mcp.json
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+
+# Видео и архивы
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.zip
+
+# Рабочие материалы остаются на компьютере. Нужный новый файл добавляйте сюда со знаком «!»
+/*.md
+!/README.md
+/mockups/
+/data/*
+!/data/flipsky-*.json
+!/data/fardriver.json
+/tools/*
+!/tools/ftesc.py
+!/tools/fardriver.py
+!/tools/ride.py

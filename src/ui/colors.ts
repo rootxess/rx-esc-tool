@@ -1,0 +1,31 @@
+/** Для SVG и анимаций, куда классы не доходят. Те же числа, что в global.css. */
+export const C = {
+  bg: '#0b0c0e',
+  surface: '#18181b',
+  bar: '#232325',
+  fill: '#27272a',
+  segment: '#46464c',
+  separator: '#2c2c30',
+  ring: '#3a3a40',
+  tick: '#35353a',
+  edge: '#85858d',
+  dim: '#6b6b73',
+  fg: '#fcfcfc',
+  soft: '#d4d4d8',
+  muted: '#a1a1aa',
+  accent: '#f2a65a',
+  onAccent: '#0b0c0e',
+  /** Заливка кнопки записи, пока её держат. */
+  hold: '#ffc88f',
+  /** Правка, которой в контроллере ещё нет. */
+  fresh: '#f7bd80',
+  freshBg: '#3a2a19',
+  alarm: '#3b1a19',
+  alarmButton: '#5a2926',
+  alarmText: '#f3c9c5',
+  ok: '#4ade80',
+  warn: '#ffd08a',
+  stop: '#ff8f86',
+  regen: '#b8d6f2',
+  heat: '#c3cddb',
+};
