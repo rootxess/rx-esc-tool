@@ -1,0 +1,23 @@
+name: Выпуск в Telegram
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      CHAT: "@rootxess_project"
+      TOPIC: "6"
+    steps:
+      - uses: actions/checkout@v7
+      - run: gh release download "$TAG" --pattern '*.apk' --dir apk
+      - run: python3 .github/telegram.py apk
