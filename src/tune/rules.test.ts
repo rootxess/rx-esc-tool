@@ -109,5 +109,12 @@ test('перенос между прошивками: вариант по наз
   assert.deepEqual(old.carry({ adc_control_mode: 4 }, base, r.at).values, { adc_control_mode: 3 });
   // Такого режима и такого тока на 1.0 нет
   assert.deepEqual(old.carry({ adc_control_mode: 13, motor_current: 700, motor_gear_speed_4: 100 }, base, r.at), { values: {}, skipped: ['adc_control_mode', 'motor_current', 'motor_gear_speed_4'] });
+  // Черновик с 1.7 на том же контроллере после смены прошивки: 600 А можно на 1.7, а на 1.0 предел 500
+  assert.deepEqual([r.limits(r.at('motor_current'))[1], old.limits(old.at('motor_current'))[1]], [800, 500]);
+  assert.deepEqual(r.stops({ now, draft: { motor_current: 600 }, id: 1, others: [], known: {} }), []);
+  assert.deepEqual(old.carry({ motor_current: 600, battery_current: 60, motor_gear_speed_4: 100, adc_control_mode: 4 }, base, r.at, true), {
+    values: { battery_current: 60, adc_control_mode: 3 },
+    skipped: ['motor_current', 'motor_gear_speed_4'],
+  });
   assert.ok(old.locked('motor_r') && rules(tables['1.2'].params, () => look).locked('adc_control_device_type') && !old.locked('adc_control_device_type'));
 });

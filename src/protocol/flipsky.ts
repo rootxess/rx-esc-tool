@@ -68,7 +68,7 @@ export function parseVersion(p: Uint8Array): Version {
 
 export class ReplyTimeout extends Error {}
 
-type Waiting = { code: number; done: (p: Uint8Array) => void };
+type Waiting = { code: number; done: (p: Uint8Array) => void; fail: (e: Error) => void };
 
 /** Один запрос за раз: ответ узнаём по номеру команды. */
 export class FlipskyClient {
@@ -93,6 +93,11 @@ export class FlipskyClient {
       this.log(`< ${hex(p)}`);
       if (this.waiting?.code === p[0]) this.waiting.done(p);
     }
+  }
+
+  /** Связь пропала: ответа не будет, ждать его незачем. */
+  stop() {
+    this.waiting?.fail(new ReplyTimeout('link is gone'));
   }
 
   /** can: номер контроллера за шиной CAN. Без него отвечает тот, к которому подключён Bluetooth. */
@@ -125,7 +130,7 @@ export class FlipskyClient {
     this.reader.reset();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const reply = new Promise<Uint8Array>((done, fail) => {
-      this.waiting = { code, done };
+      this.waiting = { code, done, fail };
       timer = setTimeout(() => fail(new ReplyTimeout(`no reply to ${hex(info)}`)), timeout);
     });
     reply.catch(() => {});

@@ -3,7 +3,7 @@ import { store } from '../phone';
 import { prefs, useLook } from '../prefs';
 import type { Settings } from '../protocol/settings';
 import { differs } from '../protocol/write';
-import { session, tables, useSession } from '../session';
+import { onRead, session, tables, useSession } from '../session';
 import { rules, type Context, type Rules } from './rules';
 
 const cache: Record<string, Rules> = {};
@@ -13,11 +13,18 @@ const look = () => {
 };
 export const rulesFor = (version: string) => (cache[version] ??= rules(tables[version].params, look));
 
-/** Правки, которых в контроллере ещё нет. Лежат на диске отдельно для каждого контроллера. */
-const drafts = store({ all: {} as Record<string, Settings> }, 'draft');
+/** Правки, которых в контроллере ещё нет. Лежат на диске отдельно для каждого контроллера вместе с прошивкой, для которой сделаны. */
+const drafts = store({ all: {} as Record<string, { version: string; values: Settings }> }, 'draft');
+/** Что не перенеслось. own: у каждого контроллера своё, absent: эта прошивка такого не знает. */
+export const skipped = store({ id: 0, own: [] as string[], absent: [] as string[] });
+export function sortSkipped(to: Rules, from: Rules, keys: string[]) {
+  const own = keys.filter((k) => to.own(k) || (to.has(k) && to.locked(k)));
+  const names = (list: string[]) => list.map((k) => from.name(from.at(k)));
+  return { own: names(own), absent: names(keys.filter((k) => !own.includes(k))) };
+}
 /** Только что сброшенное: сравнение предлагает вернуть. */
 const dropped = store({ key: '', draft: {} as Settings });
-const keyOf = (id: number) => `${session().device?.id}/${id}`;
+const keyOf = (id: number) => `${session().key}/${id}`;
 
 export type Tune = { id: number; version: string; r: Rules; now: Settings; draft: Settings; context: Context; value(key: string): number };
 
@@ -28,7 +35,8 @@ export function tuneOf(id = session().active): Tune | null {
   if (read?.kind !== 'ok') return null;
   const r = rulesFor(read.version);
   const now = read.values;
-  const draft = tidyDraft(r, now, drafts.get().all[keyOf(id)] ?? {});
+  const kept = drafts.get().all[keyOf(id)];
+  const draft = kept?.version === read.version ? tidyDraft(r, now, kept.values) : {};
   const known = Object.fromEntries(Object.entries(reads).flatMap(([k, x]) => (x.kind === 'ok' ? [[k, x.values]] : [])));
   return { id, version: read.version, r, now, draft, context: { now, draft, id, others: ids.filter((x) => x !== id), known }, value: (k) => draft[k] ?? now[k] };
 }
@@ -44,9 +52,22 @@ export function useTune(): Tune | null {
   return tuneOf();
 }
 
+// Прошивку сменили: правки проверяем по новой таблице, а о неподошедших говорим
+onRead((id, now) => {
+  const kept = drafts.get().all[keyOf(id)];
+  const read = session().reads[id];
+  if (!kept || read?.kind !== 'ok' || kept.version === read.version) return;
+  const [to, from] = [rulesFor(read.version), tables[kept.version] ? rulesFor(kept.version) : null];
+  const moved = from ? to.carry(kept.values, now, (k) => (from.has(k) ? from.at(k) : undefined), true) : { values: {}, skipped: [] };
+  drafts.set({ all: { ...drafts.get().all, [keyOf(id)]: { version: read.version, values: moved.values } } });
+  dropped.set({ key: '', draft: {} });
+  if (from && moved.skipped.length) skipped.set({ id, ...sortSkipped(to, from, moved.skipped) });
+});
+
 function save(id: number, draft: Settings) {
   const { [keyOf(id)]: _, ...all } = drafts.get().all;
-  drafts.set({ all: Object.keys(draft).length ? { ...all, [keyOf(id)]: draft } : all });
+  const read = session().reads[id];
+  drafts.set({ all: Object.keys(draft).length && read?.kind === 'ok' ? { ...all, [keyOf(id)]: { version: read.version, values: draft } } : all });
 }
 /** Число, равное тому, что в контроллере, из черновика уходит. */
 export function edit(changes: Settings, id = session().active) {
@@ -73,11 +94,11 @@ export const useDropped = () => {
 
 /** Имя контроллера на шине. Без своего имени: номер на CAN, а единственного зовём по модели. */
 export function nameOf(id: number): string {
-  const { device, ids, version } = session();
-  return prefs.get().names[device?.id ?? '']?.[id] ?? (ids.length > 1 ? t.number(id) : version?.model || t.number(id));
+  const { key, ids, version } = session();
+  return prefs.get().names[key]?.[id] ?? (ids.length > 1 ? t.number(id) : version?.model || t.number(id));
 }
 export function rename(id: number, name: string) {
-  const device = session().device?.id;
+  const device = session().key;
   if (!device) return;
   const { [id]: _, ...mine } = prefs.get().names[device] ?? {};
   prefs.set({ names: { ...prefs.get().names, [device]: name ? { ...mine, [id]: name } : mine } });

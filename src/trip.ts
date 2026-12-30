@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import { phone, store } from './phone';
 import { prefs, type Wheel } from './prefs';
 import { EMPTY, kmh, ride, type Trip } from './ride';
-import { onSample, session, type Live } from './session';
+import { FD, onSample, session, type Live } from './session';
 
 const KEY = 'trip';
 const SAVE_MS = 10_000;
@@ -26,7 +26,14 @@ const save = () => {
   phone.write(KEY, JSON.stringify(trip.get().now));
 };
 
-export const wheelOf = (): Wheel => prefs.get().wheels[session().device?.id ?? prefs.get().last?.id ?? ''] ?? {};
+/** FarDriver хранит шину и передачу сам и шлёт обороты мотора, полюса уже учтены. */
+function farWheel(): Wheel | null {
+  const read = Object.values(session().reads).find((x) => x.version === FD);
+  if (read?.kind !== 'ok') return null;
+  const v = read.values;
+  return { poles: 1, ratio: v.fd_rate_ratio, wheel: v.fd_rim * 25.4 + (2 * v.fd_tyre_width * v.fd_tyre_ratio) / 100 };
+}
+export const wheelOf = (): Wheel => farWheel() ?? prefs.get().wheels[session().device?.id ?? prefs.get().last?.id ?? ''] ?? {};
 export function setWheel(patch: Wheel) {
   const id = session().device?.id ?? prefs.get().last?.id ?? '';
   prefs.set({ wheels: { ...prefs.get().wheels, [id]: { ...wheelOf(), ...patch } } });

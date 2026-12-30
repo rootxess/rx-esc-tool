@@ -2,7 +2,7 @@ import { store } from './phone';
 import type { Wheel } from './ride';
 
 export type Lang = 'ru' | 'en';
-export type ReadingKey = 'volt' | 'battery' | 'motor' | 'duty' | 'mos' | 'mot' | 'top' | 'use' | 'dist' | 'time';
+export type ReadingKey = 'volt' | 'battery' | 'motor' | 'duty' | 'mos' | 'mot' | 'top' | 'use' | 'dist' | 'time' | 'charge';
 /** Для скорости: пары полюсов, передача, диаметр колеса в мм. */
 export type { Wheel };
 export type WheelKey = keyof Wheel;
@@ -20,7 +20,7 @@ export const prefs = store(
     awake: true,
     buzz: true,
     last: null as { id: string; name: string } | null,
-    /** Имена по адресу Bluetooth и номеру на CAN. */
+    /** Имена по адресу Bluetooth или серийному номеру и номеру на CAN. */
     names: {} as Record<string, Record<number, string>>,
     wheels: {} as Record<string, Wheel>,
     tiles: ['mos', 'mot', 'volt', 'battery'] as ReadingKey[],

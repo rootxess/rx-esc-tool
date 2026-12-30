@@ -22,8 +22,6 @@ export type Param = {
   readonly?: boolean;
   /** Шаг, с которым число лежит в контроллере. Другое число он не примет. */
   grain?: number;
-  /** Сколько знаков после запятой показывать. */
-  digits?: number;
 };
 export type Settings = Record<string, number>;
 

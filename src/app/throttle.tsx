@@ -16,6 +16,8 @@ const ASK_MS = 100;
 const MISSES = 5;
 /** Меньший ход ручки похож на обрыв провода. */
 const LEAST = 0.5;
+/** Запас с обеих сторон: вольты дрожат, и отпущенная ручка не должна давать тягу. */
+const SPARE = 0.05;
 
 export default function ThrottleScreen() {
   useLook();
@@ -68,12 +70,13 @@ export default function ThrottleScreen() {
     if (!now) return;
     if (step === 'start' || step === 'flat') setStep('rest');
     if (step === 'rest') {
-      setRest(now.gas);
+      setRest(now.gas + SPARE);
       setStep('press');
     }
     if (step === 'press') {
-      setFull(now.gas);
-      setStep(now.gas - rest < LEAST ? 'flat' : 'done');
+      const top = Math.min(FULL, now.gas) - SPARE;
+      setFull(top);
+      setStep(top - rest < LEAST ? 'flat' : 'done');
     }
   };
   return (

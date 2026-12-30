@@ -1,6 +1,8 @@
-import { session } from '../session';
+import { FD, session } from '../session';
 
 const FULL_CELL = 4.2;
+/** Напряжение батареи у FarDriver записано по паспорту, это столько на банку. */
+const NOMINAL_CELL = 3.6;
 /** Пределы из настроек контроллера: для шкал, меток и предупреждений. Без настроек их нет. */
 export type Limits = {
   battery?: number;
@@ -18,6 +20,8 @@ export function limitsOf(id: number): Limits {
   const read = session().reads[id];
   if (read?.kind !== 'ok') return {};
   const v = read.values;
+  if (read.version === FD)
+    return { battery: v.fd_max_line, motor: v.fd_max_phase, mos: v.fd_mos_temp, mot: v.fd_motor_temp, full: (v.fd_rated_voltage / NOMINAL_CELL) * FULL_CELL, off: v.fd_low_vol };
   const cells = v.battery_cells_series;
   const pack = (x?: number) => (cells && x ? x * cells : undefined);
   return {

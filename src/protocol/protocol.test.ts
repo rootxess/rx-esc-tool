@@ -178,6 +178,15 @@ for (const [version, sizes] of Object.entries(SIZES)) {
   });
 }
 
+test('связь пропала: ответа больше не ждём', async () => {
+  const c = new FlipskyClient(async () => {});
+  const at = Date.now();
+  const reply = c.ask(CMD.telemetry, undefined, 5000, 1);
+  setTimeout(() => c.stop(), 20);
+  await assert.rejects(reply, ReplyTimeout);
+  assert.ok(Date.now() - at < 1000);
+});
+
 test('вольты ручки газа', async (t) => {
   const e = emulator('m.throttle = 1');
   t.after(e.stop);

@@ -67,6 +67,12 @@ export const Section = ({ name, children }: { name: string; children: ReactNode 
   </View>
 );
 export const Card = ({ children }: { children: ReactNode }) => <Surface className="p-0 rounded-3xl overflow-hidden">{children}</Surface>;
+export const NotCarried = ({ own, absent }: { own: string[]; absent: string[] }) => (
+  <>
+    {absent.length > 0 && <Hint>{t.notInFirmware(absent.join(', '))}</Hint>}
+    {own.length > 0 && <Hint>{t.notOurs(own.join(', '))}</Hint>}
+  </>
+);
 export const Hint = ({ children }: { children: ReactNode }) => <Text className="text-sm text-muted px-1">{children}</Text>;
 
 type RowProps = {
@@ -87,10 +93,10 @@ export const Row = ({ name, note, noteColor, value, valueColor, icon = 'chevron-
       <Text className="font-medium text-base leading-[22px]">{name}</Text>
       {!!note && <Text className="text-sm text-muted" style={noteColor ? { color: noteColor } : undefined}>{note}</Text>}
     </View>
-    {!!value && <Text className="font-medium text-[17px] max-w-[45%] text-right" style={{ color: valueColor ?? C.fg, fontVariant: ['tabular-nums'] }}>{value}</Text>}
+    {!!value && <Text className="font-medium text-[17px] leading-[22px] max-w-[45%] text-right" style={{ color: valueColor ?? C.fg, fontVariant: ['tabular-nums'] }}>{value}</Text>}
     {!!badge && (
-      <View accessible accessibilityLabel={`${badge} ${t.changes}`} className="rounded-full px-3 py-1" style={{ backgroundColor: C.freshBg }}>
-        <Text className="font-medium text-[13px]" style={{ color: C.fresh }}>{badge}</Text>
+      <View accessible accessibilityLabel={t.nChanges(badge)} className="rounded-full min-w-7 h-7 px-2 items-center justify-center" style={{ backgroundColor: C.freshBg }}>
+        <Text className="font-medium text-[13px] leading-4" style={{ color: C.fresh }}>{badge}</Text>
       </View>
     )}
     {icon && <Icon name={icon} size={20} color={C.muted} />}

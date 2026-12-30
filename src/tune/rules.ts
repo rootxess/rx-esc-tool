@@ -104,7 +104,8 @@ const PAIRS = [
 const UNITS: Record<string, string> = { А: 'A', В: 'V', Вт: 'W', Гц: 'Hz', К: 'K', '%/К': '%/K', 'ERPM/с': 'ERPM/s', Ом: 'Ohm', мВб: 'mWb', мОм: 'mΩ', мкГн: 'μH', мс: 'ms', нс: 'ns', 'об/мин': 'rpm', с: 's', 'шт.': 'pcs', мм: 'mm', 'А·ч': 'Ah' };
 /** Единица уже стоит у числа, в названии Flipsky она лишняя. */
 const bare = (en: string) => en.replace(/ ?\((%|%\/K|A|Hz|K|Ohm|S|V|W|mWb|ms|mΩ|ns|s|°|°C|μH|℃)\)$/, '');
-const low = (s: string) => s[0].toLowerCase() + s.slice(1);
+/** Имя внутри фразы. Сокращения вроде ERPM остаются как есть. */
+export const low = (s: string) => (/^.\p{Lu}/u.test(s) ? s : s[0].toLowerCase() + s.slice(1));
 export const clean = (v: number) => Number(v.toPrecision(10));
 /** Числа f32 приходят с хвостом: 0,8500000238. */
 export const tidy = (s: Settings): Settings => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Number(v.toPrecision(7))]));
@@ -131,18 +132,22 @@ export function rules(params: Param[], look: () => Look) {
     return v < 0 && Number(v.toFixed(max)) !== 0 ? `−${s}` : s;
   };
   const unit = (u: string) => (look().en ? UNITS[u] ?? u : u);
+  /** Проценты FarDriver лежат шагом 100/128. Ровных чисел там нет, поэтому показываем целые, а берём ближайшее. */
+  const rough = (p: Field) => !!p.grain && !Number.isInteger(clean(p.grain * 1000));
   /** Торможение и задний ход у Flipsky с минусом, мы показываем величину. */
   const flip = (p: Field) => p.type === 'number' && p.max! <= 0;
   const size = (p: Field, v: number) => (flip(p) ? -v || 0 : v);
   const limits = (p: Field): [number, number] => (flip(p) ? [0, -p.min!] : [p.min!, p.max!]);
-  const options = (p: Field) => (p.type === 'bool' ? [tt('Выключено', 'Off'), tt('Включено', 'On')] : (look().terms && p.optionsEn) || p.options!);
+  const onOff = (p: Field) => p.type === 'bool' || p.options?.join() === 'Выкл,Вкл';
+  const options = (p: Field) => (onOff(p) ? [tt('Выключено', 'Off'), tt('Включено', 'On')] : (look().terms && p.optionsEn) || p.options!);
   const show = (p: Field, v: number) =>
-    p.type === 'number' ? nf(size(p, v), p.digits) + (p.unit ? '\u00a0' + unit(p.unit).replace('/', '/\u2060') : '') : options(p)[v] ?? String(v);
+    p.type === 'number' ? nf(size(p, v), rough(p) ? 0 : 6) + (p.unit ? '\u00a0' + unit(p.unit).replace('/', '/\u2060') : '') : options(p)[v] ?? String(v);
 
   const name = (p: Field) => (p.en ? te(p.name, bare(p.en)) : p.name);
   const group = (key: string) => te(GROUP[key].name, GROUP[key].en);
-  /** Вне своей группы одинаковые названия различаем входом или группой. */
-  const full = (p: Field) => name(p) + ((twins.get(p.name) ?? 0) > 1 ? ', ' + (INPUT[p.group] ? p.group.toUpperCase() : low(group(p.group))) : '');
+  /** Группа, если название есть и в другой группе. Иначе пусто. */
+  const twin = (p: Field) => ((twins.get(p.name) ?? 0) > 1 ? group(p.group) : '');
+  const full = (p: Field) => name(p) + (twin(p) && ` (${INPUT[p.group] ? p.group.toUpperCase() : low(twin(p))})`);
   const locked = (key: string) => {
     const p = at(key);
     if (LOCKED[p?.group]) return tt(...LOCKED[p.group]);
@@ -177,7 +182,7 @@ export function rules(params: Param[], look: () => Look) {
       add('stop', `Можно от ${nf(lo)} до ${nf(hi)}${u}.`, `Allowed: ${nf(lo)} to ${nf(hi)}${u}.`);
       return out;
     }
-    if (p.grain && Math.abs(m / p.grain - Math.round(m / p.grain)) > 1e-6) {
+    if (p.grain && !rough(p) && Math.abs(m / p.grain - Math.round(m / p.grain)) > 1e-6) {
       const near = [0, 1].map((x) => nf(clean((Math.floor(m / p.grain!) + x) * p.grain!)));
       add('stop', `Контроллер хранит это число с шагом ${nf(p.grain)}. Введите ${near[0]} или ${near[1]}.`, `The controller stores this value in steps of ${nf(p.grain)}. Enter ${near[0]} or ${near[1]}.`);
     }
@@ -264,8 +269,8 @@ export function rules(params: Param[], look: () => Look) {
       f_cur: tt(`Мотор ${x[0]}, батарея ${x[1]}`, `Motor ${x[0]}, battery ${x[1]}`),
       f_speed: tt(`На высшей передаче ${x[0]}`, `High gear ${x[0]}`),
       f_boost: tt(`Ток мотора ${x[0]}`, `Motor ${x[0]}`),
-      f_curve: tt(`Выше 9000 об/мин остаётся ${x[0]}`, `${x[0]} left above 9000 rpm`),
-      f_recurve: tt(`Выше 9000 об/мин остаётся ${x[0]}`, `${x[0]} left above 9000 rpm`),
+      f_curve: tt(`Выше 9 000 об/мин остаётся ${x[0]}`, `${x[0]} left above 9\u00a0000 rpm`),
+      f_recurve: tt(`Выше 9 000 об/мин остаётся ${x[0]}`, `${x[0]} left above 9\u00a0000 rpm`),
       f_weak: tt(`Ток ${x[0]}`, `Current ${x[0]}`),
       f_ident: tt(`Пар полюсов: ${x[0]}`, `Pole pairs: ${x[0]}`),
       f_loop: tt(`Скорость: KP ${x[0]}, KI ${x[1]}`, `Speed: KP ${x[0]}, KI ${x[1]}`),
@@ -326,6 +331,6 @@ export function rules(params: Param[], look: () => Look) {
   const groups = GROUPS.filter((g) => params.some((p) => p.group === g.key));
   const blocks = (['motor', 'battery', 'control'] as const).map((key) => ({ key, groups: groups.filter((g) => g.block === key) })).filter((b) => b.groups.length);
   const popular = POPULAR.filter((k) => by.has(k));
-  return { params, groups, blocks, popular, has: (k: string) => by.has(k), at, name, full, group, unit, show, options, nf, flip, size, limits, locked, warnings, stops, search, summary, groupNote, carry, own: (k: string) => OWN.includes(k), short: (p: Field) => bare(p.en) };
+  return { params, groups, blocks, popular, has: (k: string) => by.has(k), at, name, full, twin, group, unit, show, options, nf, flip, size, limits, locked, warnings, stops, search, summary, groupNote, carry, own: (k: string) => OWN.includes(k), short: (p: Field) => bare(p.en) };
 }
 export type Rules = ReturnType<typeof rules>;

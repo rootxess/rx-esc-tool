@@ -1,15 +1,19 @@
+import { useRouter } from 'expo-router';
 import { View } from 'react-native';
 import { num, t } from '../i18n';
 import { prefs, useLook, type WheelKey } from '../prefs';
 import { kmh, MILE } from '../ride';
+import { useSession } from '../session';
 import { wheelOf } from '../trip';
 import { rulesFor } from '../tune';
 import { C } from '../ui/colors';
 import { Text } from '../ui/kit';
 import { Card, Hint, Row, Section, Segments, SubScreen } from '../ui/parts';
+import { turns } from '../ui/scale';
 import { show, wheelText } from '../ui/sheets';
 
-const SAMPLE_ERPM = 25_000;
+/** ERPM у Flipsky, обороты мотора у FarDriver. */
+const SAMPLE = { flipsky: 25_000, fardriver: 3000 };
 const KEYS: WheelKey[] = ['poles', 'ratio', 'wheel'];
 
 export default function Speed() {
@@ -17,7 +21,9 @@ export default function Speed() {
   prefs.use((s) => s.wheels);
   const miles = prefs.use((s) => s.miles);
   const w = wheelOf();
-  const v = kmh(SAMPLE_ERPM, w);
+  const kind = useSession((s) => s.kind);
+  const router = useRouter();
+  const v = kmh(SAMPLE[kind], w);
   const left = KEYS.filter((k) => w[k] === undefined).length;
   const { nf, unit } = rulesFor('1.7');
   return (
@@ -31,13 +37,13 @@ export default function Speed() {
         ) : (
           <>
             <Text maxFontSizeMultiplier={1.1} className="font-medium text-[56px] leading-[62px] tracking-[-2px]">{num(v * (miles ? MILE : 1))}<Text className="text-lg tracking-normal" style={{ color: C.soft }}>  {miles ? t.mph : t.kmh}</Text></Text>
-            <Text className="text-sm text-muted">{t.speedAt}</Text>
+            <Text className="text-sm text-muted">{t.speedAt(turns(SAMPLE[kind]))}</Text>
           </>
         )}
       </View>
       <Card>
-        {KEYS.map((k, i) => (
-          <Row key={k} first={!i} {...wheelText(k)} value={w[k] === undefined ? t.notSet : nf(w[k]!) + (k === 'wheel' ? ` ${unit('мм')}` : '')} onPress={() => show({ kind: 'wheel', key: k })} />
+        {kind === 'fardriver' ? <Row first name={t.wheelInFar} note={t.wheelInFarNote} onPress={() => router.push('/group/f_dash')} /> : KEYS.map((k, i) => (
+          <Row key={k} first={!i} {...wheelText(k)} value={w[k] === undefined ? t.notSetYet : nf(w[k]!) + (k === 'wheel' ? ` ${unit('мм')}` : '')} onPress={() => show({ kind: 'wheel', key: k })} />
         ))}
       </Card>
       <Section name={t.units}>

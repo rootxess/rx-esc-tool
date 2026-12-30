@@ -2,16 +2,20 @@ import { requireNativeModule, type NativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 
 const uuid = (short: string) => `0000${short}-0000-1000-8000-00805f9b34fb`;
-const SERVICE = uuid('fff0');
-const NOTIFY = uuid('fff1');
-const WRITE = uuid('fff2');
+/** Служба, откуда слушать и куда писать. У FarDriver это одна характеристика. */
+const PORTS = {
+  flipsky: [uuid('fff0'), uuid('fff1'), uuid('fff2')],
+  fardriver: [uuid('ffe0'), uuid('ffec'), uuid('ffec')],
+} as const;
+export type Kind = keyof typeof PORTS;
 /** Модуль FTESC-BLE принимает не больше 20 байт за раз. */
 const PART = 20;
 
 export type Power = 'on' | 'off' | 'unsupported';
-export type Found = { id: string; name: string; rssi: number; kind: 'flipsky' | 'fardriver' | 'unknown' };
-export type Link = { send(bytes: Uint8Array): Promise<void>; close(): Promise<void> };
-export class NotFlipsky extends Error {}
+export type Found = { id: string; name: string; rssi: number; kind: Kind | 'unknown' };
+export type Link = { kind: Kind; send(bytes: Uint8Array): Promise<void>; close(): Promise<void> };
+/** Подключились, но это не FTESC и не FarDriver. */
+export class Alien extends Error {}
 
 /** Свой модуль на Kotlin: modules/esc-ble. Связь в нём одна, новая сначала закрывает прежнюю. */
 declare class EscBle extends NativeModule<{
@@ -37,8 +41,8 @@ const native = requireNativeModule<EscBle>('EscBle');
 
 /** Имя даёт догадку, решает ответ контроллера. */
 function kindOf(name: string, services: string[]): Found['kind'] {
-  if (/^FTESC/i.test(name) || services.includes(SERVICE)) return 'flipsky';
-  if (/^YuanQu/i.test(name) || services.includes(uuid('ffe0'))) return 'fardriver';
+  if (/^FTESC/i.test(name) || services.includes(PORTS.flipsky[0])) return 'flipsky';
+  if (/^YuanQu/i.test(name) || services.includes(PORTS.fardriver[0])) return 'fardriver';
   return 'unknown';
 }
 
@@ -94,7 +98,8 @@ export function closeLink() {
 export const hold = (title: string, text: string) => native.hold(title, text);
 export const release = () => native.release();
 
-export async function openLink(id: string, onBytes: (b: Uint8Array) => void, onLost: () => void, log: (s: string) => void): Promise<Link> {
+/** Имя могло обмануть: нет службы одного контроллера, пробуем другую. */
+export async function openLink(id: string, guess: Found['kind'], onBytes: (b: Uint8Array) => void, onLost: () => void, log: (s: string) => void): Promise<Link> {
   forget();
   linkSubs = [
     native.addListener('log', (e) => log(`# ${e.line}`)),
@@ -104,11 +109,17 @@ export async function openLink(id: string, onBytes: (b: Uint8Array) => void, onL
       onLost();
     }),
   ];
-  try {
-    await native.connect(id, SERVICE, NOTIFY, WRITE);
-  } catch (e) {
-    forget();
-    throw (e as { code?: string }).code === 'NO_SERVICE' ? new NotFlipsky((e as Error).message) : e;
+  const order: Kind[] = guess === 'fardriver' ? ['fardriver', 'flipsky'] : ['flipsky', 'fardriver'];
+  for (const kind of order) {
+    try {
+      await native.connect(id, ...PORTS[kind]);
+      return { kind, send: (bytes) => native.send(bytes, PART), close: closeLink };
+    } catch (e) {
+      if ((e as { code?: string }).code === 'NO_SERVICE') continue;
+      forget();
+      throw e;
+    }
   }
-  return { send: (bytes) => native.send(bytes, PART), close: closeLink };
+  forget();
+  throw new Alien('no known service');
 }

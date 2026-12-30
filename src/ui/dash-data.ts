@@ -1,7 +1,7 @@
 import { fault, num, t } from '../i18n';
 import { prefs, type ReadingKey } from '../prefs';
 import { MILE, perKm } from '../ride';
-import { useSession } from '../session';
+import { session, useSession } from '../session';
 import { nameOf } from '../tune';
 import { limitsOf } from '../tune/limits';
 import { speedOf, useTrip } from '../trip';
@@ -82,8 +82,9 @@ export function useReadings() {
     battery: { name: t.readings.battery, icon: 'battery', unit: t.a, value: on.length ? num(amps) : dash, cap: ampsTop ? { share: part(amps, ampsTop), end: end(ampsTop) } : undefined },
     motor: each(t.readings.motor, 'motor', t.a, (x) => Math.abs(x.motorAmps), (u) => u.limits.motor),
     ...(duty === undefined ? {} : { duty: { name: t.readings.duty, icon: 'pie-chart' as const, unit: '%', value: num(duty), cap: { share: part(duty, 100), end: end(100) } } }),
-    mos: each(t.readings.mos, 'fire', '°C', (x) => x.tMos, (u) => u.limits.mos),
-    mot: each(t.readings.mot, 'motor', '°C', (x) => x.tMotor, (u) => u.limits.mot),
+    mos: each(session().kind === 'fardriver' ? t.mosFar : t.readings.mos, 'fire', '°C', (x) => x.tMos, (u) => u.limits.mos),
+    ...(live?.tMotor === undefined ? {} : { mot: each(t.readings.mot, 'motor', '°C', (x) => x.tMotor ?? 0, (u) => u.limits.mot) }),
+    ...(live?.charge === undefined ? {} : { charge: { name: t.charge, icon: 'battery' as const, unit: '%', value: num(live.charge), cap: { share: part(live.charge, 100), end: '' } } }),
     ...(speed === null
       ? {}
       : {
@@ -105,8 +106,8 @@ export function useReadings() {
     const deg = (x: number) => `${num(x)} °C`;
     const warm = on.find((u) => u.limits.mos && u.live!.tMos >= u.limits.mos);
     if (warm) return { head: t.hotMos(who(warm) || t.controller), text: t.hotText(deg(warm.limits.mos!)), tone: C.stop, key: 'mos', big: num(warm.live!.tMos), unit: '°C' };
-    const boil = on.find((u) => u.limits.mot && u.live!.tMotor >= u.limits.mot);
-    if (boil) return { head: t.hotMotor(who(boil)), text: t.hotText(deg(boil.limits.mot!)), tone: C.stop, key: 'mot', big: num(boil.live!.tMotor), unit: '°C' };
+    const boil = on.find((u) => u.limits.mot && (u.live!.tMotor ?? 0) >= u.limits.mot);
+    if (boil) return { head: t.hotMotor(who(boil)), text: t.hotText(deg(boil.limits.mot!)), tone: C.stop, key: 'mot', big: num(boil.live!.tMotor!), unit: '°C' };
     const vol = (x: number) => `${num(x, 1)} ${t.v}`;
     if (live && pack?.low && live.volts <= pack.low) return { head: t.lowBattery, text: pack.off ? t.lowText(vol(pack.low), vol(pack.off)) : t.lowSoon(vol(pack.low)), tone: C.warn, key: 'volt', big: num(live.volts, 1), unit: t.v };
     return null;

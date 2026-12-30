@@ -7,15 +7,15 @@ import { t } from '../i18n';
 import { store } from '../phone';
 import { prefs, useLook, type ReadingKey, type WheelKey } from '../prefs';
 import type { Settings } from '../protocol/settings';
-import { choose, useSession } from '../session';
+import { choose, FD, useSession } from '../session';
 import { setWheel, wheelOf } from '../trip';
-import { drop, edit, nameOf, rename, rulesFor, useTune, type Tune } from '../tune';
-import { jobNow, repeatable, skipped, useJob } from '../tune/job';
+import { drop, edit, nameOf, rename, rulesFor, skipped, sortSkipped, tuneOf, useTune, type Tune } from '../tune';
+import { jobNow, repeatable, useJob } from '../tune/job';
 import { clean, parse, type Field, type Rules, type Warning } from '../tune/rules';
 import { C } from './colors';
 import { useReadings } from './dash-data';
 import { Icon, Text } from './kit';
-import { Card, Choice, Flip, IconButton, Main, Row, say, Segments, Spare, Warnings } from './parts';
+import { Card, Choice, Danger, Flip, IconButton, Main, Row, say, Segments, Spare, Warnings } from './parts';
 
 type Sheet =
   | { kind: 'edit'; key: string }
@@ -52,8 +52,8 @@ export function useRepeat() {
     const r = rulesFor(jobNow()!.version);
     drop(id);
     edit(found.values, id);
-    skipped.set({ id, names: found.skipped.map((k) => (r.has(k) ? r.name(r.at(k)).toLowerCase() : k)) });
-    router.navigate('/compare');
+    skipped.set({ id, ...sortSkipped(tuneOf(id)!.r, r, found.skipped) });
+    router.replace('/compare');
   };
 }
 
@@ -121,7 +121,7 @@ function Editor({ tune, name: key }: { tune: Tune; name: string }) {
   const en = prefs.get().lang === 'en';
   const terms = en || prefs.get().terms === 'en';
   const minus = r.flip(p);
-  const note = en ? (minus ? t.minusThere : '') : terms ? p.name + (minus ? t.minusThere : '') : t.flipskyName(r.short(p)) + (minus ? t.flipskyMinus : '');
+  const note = en ? (minus ? t.minusThere : '') : terms ? p.name + (minus ? t.minusThere : '') : (tune.version === FD ? t.farName : t.flipskyName)(r.short(p)) + (minus ? t.flipskyMinus : '');
   const locked = r.locked(key);
   const [pick, setPick] = useState(start);
   const done = (v: number) => {
@@ -195,8 +195,9 @@ function Number({ r, p, start, was, warn, done, label, nowLabel }: NumberProps) 
   const v = r.flip(p) ? -Math.abs(raw) || 0 : raw;
   const [lo, hi] = r.limits(p);
   const example = p.example ?? r.size(p, was ?? p.min ?? 0);
-  const list: Warning[] = blank ? [{ level: 'stop', text: t.enterNumber(r.nf(example)) }] : warn(v);
-  const bad = list.some((w) => w.level === 'stop');
+  const list: Warning[] = blank ? [{ level: text ? 'stop' : 'note', text: t.enterNumber(r.nf(example)) }] : warn(v);
+  const red = list.some((w) => w.level === 'stop');
+  const bad = blank || red;
   const shown: Warning[] = edge && !bad ? [{ level: 'note', text: edge }, ...list] : list;
 
   const bump = (d: number) => {
@@ -225,7 +226,7 @@ function Number({ r, p, start, was, warn, done, label, nowLabel }: NumberProps) 
   ];
   return (
     <>
-      <View className="flex-row items-center h-[72px] rounded-[20px] bg-default px-[18px] border-2" style={{ borderColor: bad ? C.stop : C.segment }}>
+      <View className="flex-row items-center h-[72px] rounded-[20px] bg-default px-[18px] border-2" style={{ borderColor: red ? C.stop : C.segment }}>
         <TextInput
           accessibilityLabel={p.name}
           value={text}
@@ -235,8 +236,9 @@ function Number({ r, p, start, was, warn, done, label, nowLabel }: NumberProps) 
           inputMode="decimal"
           selectTextOnFocus
           maxLength={14}
-          className="flex-1 p-0 font-medium text-[36px] text-foreground"
-          style={{ fontVariant: ['tabular-nums'] }}
+          textAlignVertical="center"
+          className="flex-1 h-full p-0 font-medium text-[36px] text-foreground"
+          style={{ fontVariant: ['tabular-nums'], includeFontPadding: false }}
         />
         {!!unit && <Text className="text-xl text-muted">{unit}</Text>}
       </View>
@@ -321,7 +323,7 @@ function Leave({ to }: { to: number }) {
 
 function Name({ id }: { id: number }) {
   const ids = useSession((s) => s.ids);
-  const device = useSession((s) => s.device?.id ?? '');
+  const device = useSession((s) => s.key);
   const [text, setText] = useState(prefs.get().names[device]?.[id] ?? '');
   const name = text.trim();
   const taken = !!name && ids.some((x) => x !== id && nameOf(x).toLowerCase() === name.toLowerCase());
@@ -335,7 +337,7 @@ function Name({ id }: { id: number }) {
       <Head name={t.nameHead} />
       <Say>{t.nameNote(id)}</Say>
       <View className="h-[60px] justify-center rounded-[20px] bg-default px-[18px] border-2" style={{ borderColor: taken ? C.stop : C.segment }}>
-        <TextInput accessibilityLabel={t.nameHead} value={text} onChangeText={setText} onSubmitEditing={save} maxLength={16} placeholder={t.nameOwn} placeholderTextColor={C.muted} returnKeyType="done" className="p-0 font-medium text-xl text-foreground" />
+        <TextInput accessibilityLabel={t.nameHead} value={text} onChangeText={setText} onSubmitEditing={save} maxLength={16} placeholder={t.nameOwn} placeholderTextColor={C.muted} returnKeyType="done" textAlignVertical="center" className="h-full p-0 font-medium text-[20px] text-foreground" style={{ includeFontPadding: false }} />
       </View>
       {taken && <Text accessibilityLiveRegion="polite" className="text-sm text-danger">{t.nameTaken}</Text>}
       <View className="flex-row gap-2">
@@ -414,7 +416,7 @@ function Remove({ copy }: { copy: string }) {
     <>
       <Head name={t.removeCopy} />
       <Say>{t.removeAsk}</Say>
-      <Main onPress={() => (shut(), router.back(), removeCopy(copy), say(t.copyGone))}>{t.removeCopy}</Main>
+      <Danger onPress={() => (shut(), router.back(), removeCopy(copy), say(t.copyGone))}>{t.removeCopy}</Danger>
     </>
   );
 }

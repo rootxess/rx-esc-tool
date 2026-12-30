@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { Surface } from 'heroui-native/surface';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
 import { num, t } from '../i18n';
@@ -14,13 +14,13 @@ import { C } from './colors';
 import { Icon, Text, type IconName } from './kit';
 import { Main, Spare } from './parts';
 import { Plug } from './plug';
-import { moving, roof, Scale } from './scale';
+import { moving, roof, Scale, turns } from './scale';
 import { Screen, Who } from './screen';
 
 /** Шкала нагрева кончается здесь, метка стоит на начале снижения тяги из настроек. */
 const HOT = 120;
 
-type Metric = { key: 'motorAmps' | 'batteryAmps' | 'volts' | 'duty'; name: string; unit: string; icon: IconName; digits: number; get: (x: Live) => number; limit?: number };
+type Metric = { key: 'motorAmps' | 'batteryAmps' | 'volts' | 'duty' | 'charge'; name: string; unit: string; icon: IconName; digits: number; get: (x: Live) => number; limit?: number };
 
 export function LiveView() {
   const live = useSession((s) => s.live);
@@ -44,7 +44,9 @@ export function LiveView() {
     { key: 'volts', name: t.volts, unit: t.v, icon: 'lightning', digits: 1, get: (x) => x.volts },
   ];
   if (live?.duty !== undefined) metrics.push({ key: 'duty', name: t.duty, unit: '%', icon: 'pie-chart', digits: 0, get: (x) => (x.duty ?? 0) * 100 });
+  if (live?.charge !== undefined) metrics.push({ key: 'charge', name: t.charge, unit: '%', icon: 'battery', digits: 0, get: (x) => x.charge ?? 0 });
   const metric = metrics.find((m) => m.key === picked) ?? metrics[0];
+  const kind = useSession((s) => s.kind);
   return (
     <Screen title={t.data} right={<Who old={old} age={age} />}>
       <View className="gap-3">
@@ -59,7 +61,7 @@ export function LiveView() {
           <Power watts={live ? live.volts * live.batteryAmps : 0} top={topWatts([active])} live={live} old={old} />
         )}
         {speed !== null && !lost && (
-          <Text className="text-sm text-muted px-1 -mt-1">{t.speed} <Text className="font-medium text-base">{num(speed * (miles ? MILE : 1))} {miles ? t.mph : t.kmh}</Text></Text>
+          <Text className="text-sm text-muted px-1 -mt-1">{t.speed} <Text className="font-medium text-base" style={{ color: ink }}>{num(speed * (miles ? MILE : 1))} {miles ? t.mph : t.kmh}</Text></Text>
         )}
         <View className="flex-row flex-wrap justify-between gap-y-2">
           {metrics.map((m) => (
@@ -80,8 +82,8 @@ export function LiveView() {
           ))}
         </View>
         <View className="gap-2">
-          <Heat name={t.mosfet} value={live?.tMos} from={limits.mos} old={old} />
-          <Heat name={t.motor} value={live?.tMotor} from={limits.mot} old={old} />
+          <Heat name={kind === 'fardriver' ? t.mosFar : t.mosfet} value={live?.tMos} from={limits.mos} old={old} />
+          {live?.tMotor !== undefined && <Heat name={t.motor} value={live.tMotor} from={limits.mot} old={old} />}
         </View>
         <Chart metric={metric} limit={metric.limit} old={old} lost={lost} />
         <View className="flex-row gap-2">
@@ -105,8 +107,8 @@ function Power({ watts, top, live, old }: { watts: number; top: number; live: Li
           <Text className="text-base text-muted tracking-normal"> {t.watt}</Text>
         </Text>
         <View className="items-end mb-2.5">
-          <Text className="font-medium text-base" style={{ color: regen ? C.regen : C.fg }}>{word}</Text>
-          <Text className="text-sm text-muted" style={{ fontVariant: ['tabular-nums'] }}>{num(live?.erpm ?? 0)} ERPM</Text>
+          <Text className="font-medium text-base" style={{ color: old ? C.muted : regen ? C.regen : C.fg }}>{word}</Text>
+          <Text className="text-sm text-muted" style={{ fontVariant: ['tabular-nums'] }}>{turns(live?.erpm ?? 0)}</Text>
         </View>
       </View>
       <View style={{ marginTop: 6 }}><Scale width={width} share={Math.abs(watts) / end} color={regen ? C.regen : C.fg} old={old} {...marks} /></View>
@@ -119,7 +121,7 @@ function Heat({ name, value, from, old }: { name: string; value?: number; from?:
   const share = Math.min(1, Math.max(0, (value ?? 0) / HOT));
   return (
     <View accessible className="flex-row items-center gap-3">
-      <Text className="w-20 text-sm text-foreground">{name}</Text>
+      <Text className="w-[84px] text-sm text-foreground">{name}</Text>
       <View className="flex-1 h-3 rounded-full bg-default">
         <View className="h-3 rounded-full" style={{ width: `${share * 100}%`, backgroundColor: old ? C.dim : hot ? C.stop : C.heat }} />
         {from !== undefined && <View className="absolute bg-muted" style={{ left: `${Math.min(1, from / HOT) * 100}%`, top: -4, bottom: -4, width: 2 }} />}
@@ -135,9 +137,23 @@ function Heat({ name, value, from, old }: { name: string; value?: number; from?:
 const PLOT = 150;
 /** Линию предела показываем, когда ток дошёл до этой доли: иначе она сплющит график. */
 const NEAR = 0.6;
+/** Подпись предела стоит там, где линия графика её не пересекает. Пока место свободно, она никуда не прыгает. */
+function freeSpot(points: [number, number][], edge: number, width: number, long: number, held: number) {
+  const spots = [0, width - long - 12].flatMap((x) => [{ x, y: edge - 5 }, { x, y: edge + 15 }]);
+  const free = (s: { x: number; y: number }) =>
+    s.y >= 13 && s.y <= PLOT - 3 &&
+    !points.some(([x, y], i) => {
+      const [px, py] = points[Math.max(0, i - 1)];
+      return x >= s.x - 4 && px <= s.x + long + 4 && Math.max(y, py) >= s.y - 14 && Math.min(y, py) <= s.y + 5;
+    });
+  const order = [held, 0, 1, 2, 3];
+  const at = order.find((i) => free(spots[i])) ?? (spots[0].y >= 13 ? 0 : 1);
+  return { ...spots[at], at };
+}
 function Chart({ metric, limit, old, lost }: { metric: Metric; limit?: number; old: boolean; lost: boolean }) {
   const history = useSession((s) => s.history);
   const width = useWindowDimensions().width - 40 - 28;
+  const held = useRef(0);
   if (history.length < 2) return null;
   const ys = history.map(metric.get);
   const lo = Math.min(...ys);
@@ -149,15 +165,21 @@ function Chart({ metric, limit, old, lost }: { metric: Metric; limit?: number; o
   // Справа место для точки, иначе край срежет её половину
   const span = width - 5;
   const x = (i: number) => span - ((ys.length - 1 - i) / (HISTORY - 1)) * span;
-  const y = (v: number) => PLOT - 6 - ((v - lo + room) / (hi - lo + 2 * room)) * (PLOT - 12);
+  // Ноль лежит на нижней линии, а не висит посередине
+  const floor = lo < 0 ? lo - room : Math.max(0, lo - room);
+  const y = (v: number) => PLOT - 6 - ((v - floor) / (hi - lo + 2 * room)) * (PLOT - 12);
+  const [from, to] = [num(lo, metric.digits), num(most, metric.digits)];
   const line = ys.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
   const last = ys.length - 1;
+  const label = near ? `${t.limit} ${num(limit)} ${metric.unit}` : '';
+  const spot = near ? freeSpot(ys.map((v, i) => [x(i), y(v)]), y(limit), width, label.length * 7.5, held.current) : { x: 0, y: 0, at: 0 };
+  held.current = spot.at;
   const ink = old ? C.muted : C.fg;
   return (
     <Surface accessible className="rounded-3xl px-3.5 py-3">
       <View className="flex-row justify-between mb-2">
         <Text className="font-medium text-base">{metric.name}</Text>
-        <Text className="text-sm text-muted">{t.range(num(lo, metric.digits), num(most, metric.digits), metric.unit)}</Text>
+        <Text className="text-sm text-muted">{from === to ? `${to} ${metric.unit}` : t.range(from, to, metric.unit)}</Text>
       </View>
       <Svg width={width} height={PLOT} style={{ overflow: 'visible' }}>
         <Defs>
@@ -171,10 +193,10 @@ function Chart({ metric, limit, old, lost }: { metric: Metric; limit?: number; o
         {near && (
           <>
             <Path d={`M0 ${y(limit)}H${width}`} stroke={C.muted} strokeWidth={1.25} strokeDasharray="2 4" />
-            <SvgText x={0} y={y(limit) + 15} fontSize={13} fontFamily="GoogleSans_400Regular" fill={C.soft}>{`${t.limit} ${num(limit)} ${metric.unit}`}</SvgText>
           </>
         )}
         <Path d={line} stroke={ink} strokeWidth={2} strokeLinejoin="round" fill="none" />
+        {near && [C.surface, null].map((halo) => <SvgText key={halo ?? ''} x={spot.x} y={spot.y} fontSize={13} fontFamily="GoogleSans_400Regular" fill={halo ?? C.soft} stroke={halo ?? undefined} strokeWidth={halo ? 5 : 0} strokeLinejoin="round">{label}</SvgText>)}
         <Circle cx={x(last)} cy={y(ys[last])} r={4.5} fill={old ? C.dim : C.accent} />
       </Svg>
       <View className="flex-row justify-between mt-1.5">

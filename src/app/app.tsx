@@ -3,7 +3,7 @@ import { Linking, View } from 'react-native';
 import { t } from '../i18n';
 import { applyBackground } from '../look';
 import { prefs, useLook } from '../prefs';
-import { leave, session } from '../session';
+import { leave, serialInLog, session } from '../session';
 import { speedReady } from '../trip';
 import { checkUpdate, useUpdate, version } from '../update';
 import { sendLog } from '../ui/home';
@@ -24,7 +24,7 @@ export default function App() {
   };
   const out = stage === 'out' || stage === 'load' || stage === 'ready';
   const update = {
-    idle: [t.updateNone, ''], check: [t.updateChecking, ''], last: [t.updateNone, t.updateLast], offline: [t.updateNone, t.updateFail],
+    idle: [t.updateNone, ''], check: [t.updateChecking, ''], last: [t.updateNone, t.updateLast], none: [t.updateNone, t.updateNoPage], offline: [t.updateNone, t.updateFail],
     out: [t.updateOut(release?.version ?? ''), t.updateOutNote], load: [t.updateOut(release?.version ?? ''), t.updateOutNote], ready: [t.updateOut(release?.version ?? ''), t.updateOutNote],
   }[stage];
   return (
@@ -62,7 +62,7 @@ export default function App() {
       </Section>
       <Section name={t.help}>
         <Card>
-          <Row first name={t.sendLog} note={t.sendLogNote} icon="share" onPress={() => void sendLog()} />
+          <Row first name={t.sendLog} note={`${t.sendLogNote} ${t.logHas(serialInLog())}`} icon="share" onPress={() => void sendLog()} />
           <Row name={t.telegram} note={t.telegramNote} icon="external-link" onPress={() => void Linking.openURL(GROUP_URL)} />
         </Card>
       </Section>

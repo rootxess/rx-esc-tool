@@ -1,18 +1,25 @@
 import { useRouter } from 'expo-router';
 import { Surface } from 'heroui-native/surface';
 import { Pressable, View } from 'react-native';
+import { saveCopy, when } from '../copies';
 import { fault, num, t } from '../i18n';
-import { leave, readAgain, shareLog, useSession } from '../session';
+import { phone } from '../phone';
+import { FD, leave, readAgain, serialInLog, shareLog, useSession } from '../session';
 import { nameOf, useTune } from '../tune';
+import { limitsOf } from '../tune/limits';
+import { low } from '../tune/rules';
 import { STALE_MS, useNow } from './clock';
 import { C } from './colors';
 import { Icon, Rows, Text } from './kit';
-import { Card, Danger, Dot, IconButton, Main, Row, say, Section, Spare } from './parts';
+import { Card, Danger, Dot, Hint, IconButton, Main, Row, say, Section, Spare } from './parts';
 import { show, switchTo } from './sheets';
+
 
 export const sendLog = async () => {
   if (!(await shareLog())) say(t.logFailed);
 };
+
+export const LogHas = () => <Hint>{t.logHas(serialInLog())}</Hint>;
 
 export function Home() {
   const live = useSession((s) => s.live);
@@ -20,7 +27,10 @@ export function Home() {
   const lost = useSession((s) => s.phase === 'lost');
   const ids = useSession((s) => s.ids);
   const active = useSession((s) => s.active);
-  const draft = useTune()?.draft ?? {};
+  const far = useSession((s) => s.kind === 'fardriver');
+  const caps = limitsOf(active);
+  const tune = useTune();
+  const draft = tune?.draft ?? {};
   const router = useRouter();
   const now = useNow();
   const old = lost || now - at > STALE_MS;
@@ -34,13 +44,15 @@ export function Home() {
           </Text>
           <Text className="font-medium text-base" style={{ color: old ? C.warn : C.ok }}>{lost ? t.lost : old ? t.silent : t.online}</Text>
         </View>
-        <Text className="text-sm mt-1" style={{ color: live?.fault ? C.stop : C.muted }}>{live?.fault ? fault(live.fault)[0] : t.noFault}</Text>
+        <Text className="text-sm mt-1" style={{ color: live?.fault ? C.stop : C.muted }}>{live?.fault ? (live.faults ?? [live.fault]).map((x) => fault(x)[0]).join(', ') : far && caps.battery && caps.motor ? `${t.farLimits(num(caps.battery), num(caps.motor))}. ${t.noFault}` : t.noFault}</Text>
       </Surface>
 
       <ReadOnly />
 
       <Section name={t.whatToDo}>
-        <Card><Row first name={t.checkThrottle} note={t.checkThrottleNote} onPress={() => router.push('/throttle')} /></Card>
+        <Card>
+          {far ? <Row first name={t.copyRow} note={t.copyRowNote} onPress={() => saveCopy() && say(t.copySaved)} /> : <Row first name={t.checkThrottle} note={t.checkThrottleNote} onPress={() => router.push('/throttle')} />}
+        </Card>
       </Section>
 
       {ids.length > 1 && (
@@ -52,7 +64,7 @@ export function Home() {
                   <Dot on={id === active} />
                   <View className="flex-1">
                     <Text className="font-medium text-base leading-[22px]">{nameOf(id)}</Text>
-                    <Text className="text-sm text-muted">{(nameOf(id) === t.number(id) ? '' : `${t.number(id)}, `) + (i ? t.viaCan : t.viaBluetooth)}</Text>
+                    <Text className="text-sm text-muted">{(nameOf(id) === t.number(id) ? (i ? t.viaCan : t.viaBluetooth) : `${t.number(id)}, ${low(i ? t.viaCan : t.viaBluetooth)}`)}</Text>
                   </View>
                 </Pressable>
                 <IconButton clear icon="edit" name={`${t.rename}: ${nameOf(id)}`} onPress={() => show({ kind: 'name', id })} />
@@ -72,7 +84,7 @@ export function Home() {
 export function ReadOnly() {
   const read = useSession((s) => s.reads[s.active]);
   if (!read || read.kind === 'ok') return null;
-  const text = { unknown: t.lockedUnknown, bad: t.lockedBad, silent: t.lockedSilent }[read.kind](read.version);
+  const text = read.version === FD ? t.lockedFar : { unknown: t.lockedUnknown, bad: t.lockedBad, silent: t.lockedSilent }[read.kind](read.version);
   return (
     <Surface className="rounded-3xl p-4 gap-3.5">
       <View className="flex-row gap-3">
@@ -83,8 +95,8 @@ export function ReadOnly() {
         </View>
       </View>
       <Main icon="share" onPress={() => void sendLog()}>{t.sendLog}</Main>
-      {read.kind !== 'unknown' && <Spare onPress={() => void readAgain()}>{t.readAgain}</Spare>}
-      <Text className="text-sm text-muted">{t.logHelps}</Text>
+      {read.kind !== 'unknown' && read.version !== FD && <Spare onPress={() => void readAgain()}>{t.readAgain}</Spare>}
+      <Text className="text-sm text-muted">{read.kind === 'unknown' ? t.logHelps : t.logHelpsWhy} {t.logHas(serialInLog())}</Text>
     </Surface>
   );
 }
@@ -93,6 +105,8 @@ function About() {
   const version = useSession((s) => s.version);
   const read = useSession((s) => s.reads[s.active]);
   const device = useSession((s) => s.device);
+  const about = useSession((s) => s.about);
+  const far = useSession((s) => s.kind === 'fardriver');
   const first = useSession((s) => s.ids[0] === s.active);
   const settings = !read ? t.reading : read.kind !== 'ok' ? t.viewOnly : read.outside.length ? t.settingsOutside(read.outside.length) : t.settingsRead(Object.keys(read.values).length);
   return (
@@ -100,12 +114,23 @@ function About() {
       <Rows
         rows={[
           // Модель отвечает только тот, к которому подключён Bluetooth
-          ...(first ? [{ key: 'm', note: t.model, head: `Flipsky ${version?.model ?? ''}`, flip: true }] : []),
-          { key: 'f', note: t.firmware, head: read?.version ?? `${version?.major}.${version?.minor}`, flip: true },
+          ...(first ? [{ key: 'm', note: t.model, head: far && version?.model !== 'FarDriver' ? `FarDriver ${version?.model}` : far ? 'FarDriver' : `Flipsky ${version?.model ?? ''}`, flip: true }] : []),
+          { key: 'f', note: t.firmware, head: (far ? version?.firmware : read?.version ?? version?.firmware) || '–', flip: true },
+          ...(about?.savedAt ? [{ key: 'd', note: t.savedOn, head: when(+about.savedAt), flip: true }] : []),
           { key: 'p', note: t.settings, head: settings, flip: true },
           { key: 'b', note: t.sensor, head: device?.name ?? '', flip: true },
         ]}
-      />
+      >
+        {!!about?.serial && (
+          <Pressable accessibilityRole="button" onPress={() => (phone.copy(about.serial!), say(t.copied))} className="px-4 py-3 border-t border-separator active:opacity-70">
+            <View className="flex-row justify-between">
+              <Text className="text-sm text-muted">{t.serial}</Text>
+              <Text className="font-medium text-sm" style={{ color: C.soft }}>{t.copyIt}</Text>
+            </View>
+            <Text className="font-medium text-base leading-[22px]">{about.serial}</Text>
+          </Pressable>
+        )}
+      </Rows>
     </Section>
   );
 }

@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { useSyncExternalStore } from 'react';
 import { Platform, Vibration } from 'react-native';
+import fardriverJson from '../data/fardriver.json';
 import paramsJson from '../data/flipsky-1.7.json';
 import wireJson from '../data/flipsky-1.7-wire.json';
 import olderJson from '../data/flipsky-older.json';
@@ -9,14 +10,19 @@ import type { Found, Link } from './ble';
 import { t } from './i18n';
 import { phone } from './phone';
 import { prefs } from './prefs';
-import { CMD, FlipskyClient, parseTelemetry, parseThrottle, parseVersion, ReplyTimeout, type Telemetry, type Throttle, type Version } from './protocol/flipsky';
-import type { Param, Settings, Wire } from './protocol/settings';
+import { FardriverClient, FardriverTable, type FardriverAbout, type FardriverLive, type FardriverRow } from './protocol/fardriver';
+import { CMD, FlipskyClient, parseTelemetry, parseThrottle, parseVersion, ReplyTimeout, type Telemetry, type Throttle } from './protocol/flipsky';
+import type { Param, Settings, SettingsTable, Wire } from './protocol/settings';
 import { buildTables, type Older } from './protocol/tables';
 import { readBlocks, valuesOf } from './protocol/write';
 import { tidy } from './tune/rules';
 
-/** Настройки открываем только на этих прошивках. */
-export const tables = buildTables(paramsJson as Param[], wireJson as unknown as Wire, olderJson as unknown as Older);
+/** Настройки FTESC открываем только на этих прошивках. */
+export const ftesc = buildTables(paramsJson as Param[], wireJson as unknown as Wire, olderJson as unknown as Older);
+/** У FarDriver таблица одна на все прошивки. */
+export const FD = 'fd';
+const fardriver = new FardriverTable(fardriverJson as FardriverRow[]);
+export const tables: Record<string, Pick<SettingsTable, 'params' | 'fit' | 'outside'>> = { ...ftesc, [FD]: fardriver };
 const SCAN_MS = 10_000;
 /** Android молча не выполняет больше пяти поисков за 30 секунд. */
 const SCANS = { max: 5, per: 30_000 };
@@ -27,11 +33,16 @@ export const HISTORY = 240;
 
 export type Gate = 'wait' | 'ask' | 'never' | 'off' | 'unsupported' | 'ok';
 export type Phase = 'idle' | 'scan' | 'connecting' | 'reading' | 'ready' | 'lost' | 'failed' | 'alien';
-/** unknown: прошивки нет в таблицах. bad: блок лежит иначе. silent: на чтение настроек не ответил. */
+/** version: ключ в tables. unknown: прошивки нет в таблицах. bad: блок лежит иначе. silent: настройки не пришли. */
 export type ReadResult = { version: string } & ({ kind: 'ok'; values: Settings; outside: string[] } | { kind: 'unknown' | 'bad' | 'silent' });
-/** Последний ответ каждого контроллера на шине. missed: сколько раз подряд он промолчал. */
 /** Общее для всех контроллеров. Чего контроллер не передаёт, того здесь нет, и на экране тоже. */
-export type Live = Omit<Telemetry, 'duty' | 'load' | 'angle'> & Partial<Pick<Telemetry, 'duty' | 'load' | 'angle'>> & { gear?: string };
+export type Live = Omit<Telemetry, 'duty' | 'load' | 'angle' | 'tMotor'> & Partial<Pick<Telemetry, 'duty' | 'load' | 'angle' | 'tMotor'>> & {
+  /** Заряд, %. */
+  charge?: number;
+  /** Все ошибки сразу, если контроллер шлёт их вместе. В fault лежит первая. */
+  faults?: number[];
+};
+/** Последний ответ каждого контроллера на шине. missed: сколько раз подряд он промолчал. */
 export type Seen = { live: Live | null; at: number; missed: number };
 export type Alarm = { id: number; live: Live };
 type State = {
@@ -41,7 +52,11 @@ type State = {
   scanned: boolean;
   scanFrom: number;
   device: Found | null;
-  version: Version | null;
+  kind: ble.Kind;
+  version: { model: string; firmware: string } | null;
+  /** По нему храним черновик, имена и копии. У FarDriver адрес новый при каждом включении, поэтому берём серийный номер. */
+  key: string;
+  about: FardriverAbout | null;
   ids: number[];
   /** Номер на CAN, чьи числа на экране. Первый в ids подключён по Bluetooth. */
   active: number;
@@ -49,13 +64,14 @@ type State = {
   all: Record<number, Seen>;
   alarm: Alarm | null;
   readCount: number;
+  readAll: number;
   live: Live | null;
   liveAt: number;
   history: Live[];
   stats: { replies: number; lost: number; drops: number; slowest: number };
 };
 
-const clean = { version: null, ids: [], active: 0, reads: {}, all: {}, alarm: null, readCount: 0, live: null, liveAt: 0, history: [] };
+const clean = { kind: 'flipsky' as ble.Kind, version: null, key: '', about: null, readAll: 0, ids: [], active: 0, reads: {}, all: {}, alarm: null, readCount: 0, live: null, liveAt: 0, history: [] };
 let state: State = {
   gate: 'wait', phase: 'idle', devices: [], scanned: false, scanFrom: 0, device: null, ...clean,
   stats: { replies: 0, lost: 0, drops: 0, slowest: 0 },
@@ -73,14 +89,16 @@ const lines: string[] = [];
 const t0 = Date.now();
 function log(line: string) {
   lines.push(`${((Date.now() - t0) / 1000).toFixed(3)} ${line}`);
-  if (lines.length > 1500) lines.splice(0, 300);
+  if (lines.length > 4000) lines.splice(0, 1000);
 }
 /** Для команд, которые идут мимо session: запись, обновление. */
 export const note = (line: string) => log(`# ${line}`);
+/** FarDriver присылает серийный номер вместе с настройками, и он остаётся в журнале. */
+export const serialInLog = () => lines.some((l) => l.includes('< aa '));
 export async function shareLog() {
   const { version, stats, reads } = state;
   const os = Platform.constants as { Manufacturer?: string; Model?: string; Release?: string };
-  const esc = version ? `${version.model} ${version.major}.${version.minor}` : 'unknown';
+  const esc = version ? `${version.model} ${version.firmware}` : 'unknown';
   const settings = Object.entries(reads).map(([id, x]) => `settings ${id}: ${x.version} ${x.kind} ${x.kind === 'ok' ? x.outside.join(' ') : ''}`);
   const screens = phone.screens();
   const head = [`RX ESC ${Constants.expoConfig?.version}, build ${screens.apk}, screens ${screens.running}`, `phone: ${os.Manufacturer} ${os.Model}, Android ${os.Release}`, `controller: ${esc}`, JSON.stringify(stats), ...settings];
@@ -108,7 +126,7 @@ export async function init() {
       set({ gate: 'ok' });
       if (first && state.phase === 'idle') {
         const { auto, last } = prefs.get();
-        if (auto && last) wanted = last.id;
+        if (auto && last) wanted = last;
         void scan();
       }
     } else if (s === 'off') {
@@ -126,7 +144,9 @@ export const turnOn = () => ble.turnOn().catch((e) => log(`# enable ${e.message}
 
 // Поиск
 /** Прошлый контроллер: один раз за запуск подключаемся к нему сами, как только он нашёлся. */
-let wanted = '';
+let wanted: { id: string; name: string } | null = null;
+/** Адрес FarDriver каждый раз новый, его узнаём по имени. */
+const isIt = (d: Found, who: { id: string; name: string }) => d.id === who.id || (d.kind === 'fardriver' && d.name === who.name);
 const starts: number[] = [];
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 const nextScanAt = () => (starts.length < SCANS.max ? 0 : starts[starts.length - SCANS.max] + SCANS.per);
@@ -142,7 +162,7 @@ export async function scan() {
         const had = state.devices.findIndex((x) => x.id === d.id);
         const devices = had < 0 ? [...state.devices, d] : state.devices.map((x, i) => (i === had ? d : x));
         set({ devices });
-        if (d.id === wanted) void connect(d);
+        if (wanted && isIt(d, wanted)) void connect(d);
       },
       (e) => (log(`# scan ${e.message}`), endScan()),
     );
@@ -160,6 +180,12 @@ function endScan() {
 // Связь
 let link: Link | null = null;
 let client: FlipskyClient | null = null;
+let far: FardriverClient | null = null;
+function unlink() {
+  client?.stop();
+  far?.stop();
+  link = client = far = null;
+}
 /** Каждое подключение и отключение меняет номер: старые циклы видят чужой и выходят. */
 let run = 0;
 /** Связь уже была поднята: при обрыве подключаемся снова, а не показываем ошибку. */
@@ -169,7 +195,7 @@ let opening: Promise<unknown> = Promise.resolve();
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function connect(device: Found) {
-  wanted = '';
+  wanted = null;
   endScan();
   const me = ++run;
   await link?.close();
@@ -190,26 +216,29 @@ async function giveUp(me: number, e: unknown) {
   if (me !== run) return;
   run++;
   await link?.close();
-  link = client = null;
+  unlink();
   void ble.release();
-  set({ phase: e instanceof ble.NotFlipsky ? 'alien' : 'failed' });
+  set({ phase: e instanceof ble.Alien ? 'alien' : 'failed' });
 }
 
 async function attach(me: number, device: Found) {
-  const c = new FlipskyClient(async (b) => {
+  const send = async (b: Uint8Array) => {
     // Команда прежней связи не должна уйти в новую
     if (me !== run || !link) throw new Error('no link');
     await link.send(b);
-  }, (line) => {
+  };
+  const c = new FlipskyClient(send, (line) => {
     // Поток показаний забил бы журнал: из него пишем каждый сотый обмен
-    if (/^[<>] 00/.test(line) && state.stats.replies % 100) return;
+    if (/^(< 0[0e]|> (10 .. )?0[0e])\b/.test(line) && state.stats.replies % 100) return;
     log(line);
   });
+  const f = new FardriverClient(fardriver, send, log);
+  let kind: ble.Kind | null = null;
   const before = opening;
   const mine = (async () => {
     await before;
     if (me !== run) return null;
-    const opened = await ble.openLink(device.id, (b) => c.onBytes(b), () => void lose(me), log);
+    const opened = await ble.openLink(device.id, device.kind, (b) => (kind === 'fardriver' ? f : c).onBytes(b), () => void lose(me), log);
     if (me === run) return opened;
     await opened.close();
     return null;
@@ -218,13 +247,15 @@ async function attach(me: number, device: Found) {
   const opened = await mine;
   if (!opened) return;
   link = opened;
+  kind = opened.kind;
+  if (kind === 'fardriver') return attachFar(me, device, f);
   client = c;
 
-  let version: Version;
+  let version: State['version'];
   try {
-    version = parseVersion(await c.ask(CMD.version));
+    version = named(await c.ask(CMD.version));
   } catch (e) {
-    if (e instanceof ReplyTimeout && me === run) throw new ble.NotFlipsky('no version reply');
+    if (e instanceof ReplyTimeout && me === run) throw new ble.Alien('no version reply');
     throw e;
   }
   if (me !== run) return;
@@ -235,7 +266,7 @@ async function attach(me: number, device: Found) {
   const ids = [self.id, ...others];
   const active = ids.includes(state.active) ? state.active : self.id;
   const now = Date.now();
-  set({ version, ids, active, all: { ...state.all, [self.id]: { live: self, at: now, missed: 0 } }, ...(active === self.id ? { live: self, liveAt: now } : {}) });
+  set({ kind, key: device.id, version, ids, active, all: { ...state.all, [self.id]: { live: self, at: now, missed: 0 } }, ...(active === self.id ? { live: self, liveAt: now } : {}) });
   const again = !!state.reads[active];
   if (!again) await readSettings(me, active);
   if (me !== run) return;
@@ -245,6 +276,62 @@ async function attach(me: number, device: Found) {
   void poll(me);
   // После обрыва читаем заново: питание могли выключать. Настройки соседей нужны для общего тока, повтора и приборов
   for (const id of ids) if (me === run && (again || id !== active)) await readSettings(me, id).catch((e) => log(`# settings ${id} ${e.message}`));
+}
+const named = (reply: Uint8Array) => {
+  const v = parseVersion(reply);
+  return { model: v.model, firmware: `${v.major}.${v.minor}` };
+};
+
+/** Столько ждём первый верный кадр и полный набор настроек. Номера на шине у FarDriver нет, в списках он первый. */
+const FAR = { first: 6000, all: 15_000, id: 1 };
+async function until(me: number, ms: number, ok: () => boolean, step: () => void = () => {}) {
+  for (const end = Date.now() + ms; me === run && Date.now() < end; await pause(50)) {
+    if (ok()) return true;
+    step();
+  }
+  return ok();
+}
+/** FarDriver шлёт всё сам по кругу. Узнаём его по верным данным, настройки собираем из потока. */
+async function attachFar(me: number, device: Found, f: FardriverClient) {
+  far = f;
+  f.start();
+  if (!(await until(me, FAR.first, () => f.liveAt > 0)) && me === run) throw new ble.Alien('no valid frames');
+  if (me !== run) return;
+  const again = !!state.reads[FAR.id];
+  set({ kind: 'fardriver', ids: [FAR.id], active: FAR.id, readAll: f.need, ...(again ? {} : { phase: 'reading', version: { model: 'FarDriver', firmware: '' } }) });
+  if (!again) {
+    if (!(await until(me, FAR.all, () => f.count === f.need, () => f.count !== state.readCount && set({ readCount: f.count }))) && me === run) {
+      note(`settings: ${f.count} of ${f.need} parts`);
+      set({ key: device.id, reads: { [FAR.id]: { version: FD, kind: 'silent' } } });
+    }
+    if (me !== run) return;
+  }
+  established = true;
+  prefs.set({ last: { id: device.id, name: device.name } });
+  let left = !collect(f, device);
+  set({ phase: 'ready' });
+  void (async () => {
+    for (let at = 0; me === run && far === f; await pause(POLL_MS)) {
+      // После обрыва и при потерях настройки приходят позже данных
+      if (left) left = !collect(f, device);
+      const x = f.live();
+      if (x && f.liveAt !== at) got(FAR.id, farLive(x), (at = f.liveAt));
+    }
+  })();
+}
+/** Ошибки FarDriver нумеруем с 101: это биты одного слова, а номера с 1 заняты у Flipsky. */
+function farLive({ rpm, faults, gear, brake, ...x }: FardriverLive): Live {
+  const codes = faults.map((bit) => 101 + bit);
+  return { ...x, id: FAR.id, fault: codes[0] ?? 0, faults: codes, erpm: rpm };
+}
+function collect(f: FardriverClient, device: Found): boolean {
+  const values = f.values();
+  const about = f.about();
+  if (!values || !about) return false;
+  set({ about, key: about.serial ?? device.id, version: { model: about.model ?? 'FarDriver', firmware: about.firmware ?? '' } });
+  set({ reads: { [FAR.id]: { version: FD, kind: 'ok', values, outside: fardriver.outside(values) } } });
+  readHooks.forEach((h) => h(FAR.id, values));
+  return true;
 }
 const readHooks: ((id: number, values: Settings) => void)[] = [];
 /** Настройки контроллера прочитаны при подключении или заново. */
@@ -259,11 +346,11 @@ let quiet = 0;
 /** Вольты ручек. null: контроллер не ответил. */
 export const throttle = (): Promise<Throttle | null> =>
   client && state.phase === 'ready' && !quiet ? client.ask(CMD.adc, target(state.active), 600, 1).then(parseThrottle, () => null) : Promise.resolve(null);
-export async function quietly<T>(id: number, work: (c: FlipskyClient, can: number | undefined) => Promise<T>): Promise<T> {
-  if (!client || state.phase !== 'ready' || !state.ids.includes(id)) throw new Error('no link');
+export async function quietly<T>(id: number, work: (c: { ft: FlipskyClient | null; fd: FardriverClient | null }, can: number | undefined) => Promise<T>): Promise<T> {
+  if (!(client || far) || state.phase !== 'ready' || !state.ids.includes(id)) throw new Error('no link');
   quiet++;
   try {
-    return await work(client, target(id));
+    return await work({ ft: client, fd: far }, target(id));
   } finally {
     quiet--;
   }
@@ -271,7 +358,7 @@ export async function quietly<T>(id: number, work: (c: FlipskyClient, can: numbe
 /** Свежие числа после записи или сверки. Номер на CAN мог смениться вместе с ними. */
 export function putSettings(id: number, values: Settings) {
   const old = state.reads[id];
-  const now = values.ftesc_id && state.ids.includes(id) ? values.ftesc_id : id;
+  const now = old.version !== FD && values.ftesc_id && state.ids.includes(id) ? values.ftesc_id : id;
   const move = <T,>(all: Record<number, T>) => (now === id ? all : Object.fromEntries(Object.entries(all).map(([k, v]) => [Number(k) === id ? now : k, v])) as Record<number, T>);
   const read: ReadResult = { version: old.version, kind: 'ok', values: tidy(values), outside: tables[old.version].outside(values) };
   set({ reads: { ...move(state.reads), [now]: read }, all: move(state.all), ids: state.ids.map((x) => (x === id ? now : x)), active: state.active === id ? now : state.active });
@@ -281,16 +368,17 @@ async function readSettings(me: number, id: number) {
   const c = client!;
   const can = target(id);
   const done = (read: ReadResult) => me === run && set({ reads: { ...state.reads, [id]: read } });
-  if (id === state.active) set({ readCount: 0, ...(established ? {} : { phase: 'reading' as const }) });
-  const v = can === undefined ? state.version! : await c.ask(CMD.version, can).then(parseVersion).catch(() => null);
+  if (id === state.active) set({ readCount: 0, readAll: 0, ...(established ? {} : { phase: 'reading' as const }) });
+  const v = can === undefined ? state.version! : await c.ask(CMD.version, can).then(named).catch(() => null);
   if (!v) return state.reads[id] || !link ? undefined : done({ version: '?', kind: 'silent' });
-  const version = `${v.major}.${v.minor}`;
-  const table = tables[version];
+  const version = v.firmware;
+  const table = ftesc[version];
   if (!table) {
     // Маркер и длина блока в журнале покажут, какая таблица нужна этой прошивке
     for (const code of [CMD.motorSettings, CMD.controlSettings]) await c.ask(code, can, 2500, 1).catch(() => {});
     return done({ version, kind: 'unknown' });
   }
+  if (id === state.active) set({ readAll: table.params.length });
   try {
     const values = valuesOf(table, await readBlocks(c, table, can, (n) => me === run && id === state.active && set({ readCount: n })));
     done({ version, kind: 'ok', values: tidy(values), outside: table.outside(values) });
@@ -305,6 +393,8 @@ async function readSettings(me: number, id: number) {
   }
 }
 export async function readAgain() {
+  const [f, device] = [far, state.device];
+  if (f && device) return void (await until(run, FAR.all, () => collect(f, device)));
   const { [state.active]: _, ...reads } = state.reads;
   set({ reads });
   await readSettings(run, state.active).catch((e) => log(`# read again ${e.message}`));
@@ -314,6 +404,21 @@ export async function readAgain() {
 let everyone = false;
 export const watchAll = (on: boolean) => void (everyone = on);
 
+function got(id: number, live: Live, now: number, took = 0) {
+  const { stats } = state;
+  const codes = (x?: Live | null) => x?.faults ?? (x?.fault ? [x.fault] : []);
+  const was = codes(state.all[id]?.live);
+  const fresh = codes(live).find((x) => !was.includes(x));
+  const patch: Partial<State> = { all: { ...state.all, [id]: { live, at: now, missed: 0 } } };
+  if (id === state.active) Object.assign(patch, { live, liveAt: now, history: [...state.history.slice(1 - HISTORY), live] });
+  if (fresh) {
+    patch.alarm = { id, live: { ...live, fault: fresh } };
+    log(`# fault ${fresh} from ${id}`);
+    buzz([0, 300, 150, 300]);
+  }
+  set({ ...patch, stats: { ...stats, replies: stats.replies + 1, slowest: Math.max(stats.slowest, took) } });
+  sampleHooks.forEach((f) => f(id, live, now));
+}
 async function sample(me: number, id: number) {
   const at = Date.now();
   const had = state.all[id];
@@ -321,16 +426,7 @@ async function sample(me: number, id: number) {
     const live = parseTelemetry(await client!.ask(CMD.telemetry, target(id), 600, 1));
     const now = Date.now();
     if (me !== run) return;
-    const { stats } = state;
-    const patch: Partial<State> = { all: { ...state.all, [id]: { live, at: now, missed: 0 } } };
-    if (id === state.active) Object.assign(patch, { live, liveAt: now, history: [...state.history.slice(1 - HISTORY), live] });
-    if (live.fault && live.fault !== had?.live?.fault) {
-      patch.alarm = { id, live };
-      log(`# fault ${live.fault} from ${id}`);
-      buzz([0, 300, 150, 300]);
-    }
-    set({ ...patch, stats: { ...stats, replies: stats.replies + 1, slowest: Math.max(stats.slowest, now - at) } });
-    sampleHooks.forEach((f) => f(id, live, now));
+    got(id, live, now, now - at);
   } catch (e) {
     if (me !== run) return;
     if (!(e instanceof ReplyTimeout)) return log(`# poll ${(e as Error).message}`);
@@ -364,9 +460,20 @@ async function poll(me: number) {
 async function lose(old: number) {
   if (old !== run) return;
   if (!established) return void giveUp(old, new Error('dropped while connecting'));
-  link = client = null;
+  unlink();
   set({ phase: 'lost', stats: { ...state.stats, drops: state.stats.drops + 1 } });
   await reconnect(++run);
+}
+/** После включения у FarDriver новый адрес: ищем его в эфире снова. */
+const SEEK_MS = 5000;
+async function seek(who: Found): Promise<Found | null> {
+  if (Date.now() < nextScanAt()) return null;
+  starts.push(Date.now());
+  const found: Found[] = [];
+  await ble.startScan((d) => void (isIt(d, who) && found.push(d)), (e) => log(`# scan ${e.message}`));
+  for (const end = Date.now() + SEEK_MS; !found.length && Date.now() < end; ) await pause(100);
+  await ble.stopScan();
+  return found[0] ?? null;
 }
 async function reconnect(me: number) {
   for (let n = 0; ; n++) {
@@ -374,12 +481,18 @@ async function reconnect(me: number) {
     if (me !== run || !state.device) return;
     try {
       log(`# reconnect ${n + 1}`);
+      if (state.kind === 'fardriver' && n) {
+        const found = await seek(state.device);
+        if (me !== run) return;
+        if (!found) continue;
+        set({ device: found });
+      }
       return await attach(me, state.device);
     } catch (e) {
       log(`# reconnect failed ${(e as Error).message}`);
       if (me !== run) return;
       await link?.close();
-      link = client = null;
+      unlink();
     }
   }
 }
@@ -397,10 +510,10 @@ export async function choose(id: number) {
 
 export async function leave() {
   run++;
-  wanted = '';
+  wanted = null;
   endScan();
   const linked = state.device !== null;
-  link = client = null;
+  unlink();
   established = false;
   set({ phase: 'idle', device: null, ...clean });
   if (!linked) return;

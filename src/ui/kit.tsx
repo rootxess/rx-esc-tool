@@ -38,7 +38,7 @@ export const Title = ({ children }: { children: ReactNode }) => (
 export const Label = ({ children }: { children: ReactNode }) => <Text className="font-medium text-sm text-muted px-1 mb-2">{children}</Text>;
 
 /** Карточка со строками. Разделитель между строками, у первой его нет. */
-export function Rows({ rows }: { rows: { key: string; head: ReactNode; note?: ReactNode; flip?: boolean }[] }) {
+export function Rows({ rows, children }: { rows: { key: string; head: ReactNode; note?: ReactNode; flip?: boolean }[]; children?: ReactNode }) {
   return (
     <Surface className="p-0 rounded-3xl overflow-hidden">
       {rows.map((r, i) => {
@@ -51,6 +51,7 @@ export function Rows({ rows }: { rows: { key: string; head: ReactNode; note?: Re
           </View>
         );
       })}
+      {children}
     </Surface>
   );
 }

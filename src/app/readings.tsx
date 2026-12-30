@@ -12,6 +12,7 @@ import { prefs } from '../prefs';
 import { STALE_MS, useNow } from '../ui/clock';
 import { Text } from '../ui/kit';
 import { Card, SubScreen } from '../ui/parts';
+import { turns } from '../ui/scale';
 import { Banners } from '../ui/screen';
 
 export default function Readings() {
@@ -37,14 +38,16 @@ export default function Readings() {
     [t.volts, `${num(live.volts, 2)} ${t.v}`],
     [t.batteryAmps, `${num(live.batteryAmps, 1)} ${t.a}`],
     [t.motorAmps, `${num(live.motorAmps, 1)} ${t.a}`],
-    [t.erpm, `${num(live.erpm)} ERPM`],
+    [t.erpm, turns(live.erpm)],
   ];
   if (live.duty !== undefined) rows.push([t.duty, `${num(live.duty * 100, 1)} %`]);
-  rows.push([t.tMos, `${num(live.tMos, 1)} °C`], [t.tMotor, `${num(live.tMotor, 1)} °C`]);
+  if (live.charge !== undefined) rows.push([t.charge, `${num(live.charge)} %`]);
+  rows.push([live.charge === undefined ? t.tMos : t.tMosFar, `${num(live.tMos, 1)} °C`]);
+  if (live.tMotor !== undefined) rows.push([t.tMotor, `${num(live.tMotor, 1)} °C`]);
   if (volts) rows.push([t.gasVolts, `${num(volts.gas, 2)} ${t.v}`], [t.brakeVolts, `${num(volts.brake, 2)} ${t.v}`]);
   if (live.angle !== undefined) rows.push([t.angle, `${num(live.angle)}°`]);
   if (live.load !== undefined) rows.push([t.load, `${num(live.load, 1)} %`]);
-  rows.push([t.faultCode, live.fault ? `${live.fault}, ${fault(live.fault)[0].toLowerCase()}` : t.faultNone]);
+  rows.push(live.faults?.length ? [t.faultsNow, live.faults.map((x) => fault(x)[0]).join(', ')] : [t.faultCode, live.fault ? `${live.fault}, ${fault(live.fault)[0].toLowerCase()}` : t.faultNone]);
   const old = !ready || now - at > STALE_MS;
   return (
     <SubScreen title={t.allReadings} sub={old ? t.lastReadings(Math.max(0, Math.round((now - at) / 1000))) : nameOf(active)}>

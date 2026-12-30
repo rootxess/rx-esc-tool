@@ -1,16 +1,17 @@
 import { useRouter } from 'expo-router';
 import { Pressable, View } from 'react-native';
-import { num, t } from '../i18n';
+import { t } from '../i18n';
+import { turns } from '../ui/scale';
 import { useLook } from '../prefs';
 import { useSession } from '../session';
-import { drop, edit, nameOf, undrop, useDropped, useTune } from '../tune';
-import { busy, jobNow, skipped, STILL, write } from '../tune/job';
+import { drop, edit, nameOf, skipped, undrop, useDropped, useTune } from '../tune';
+import { busy, jobNow, spins, write } from '../tune/job';
 import { useUpdate } from '../update';
 import { STALE_MS, useNow } from '../ui/clock';
 import { C } from '../ui/colors';
 import { Hold } from '../ui/hold';
 import { Icon, Text } from '../ui/kit';
-import { Card, Danger, Hint, IconButton, Spare, SubScreen, Warnings } from '../ui/parts';
+import { Card, Danger, IconButton, NotCarried, Spare, SubScreen, Warnings } from '../ui/parts';
 import { show } from '../ui/sheets';
 
 const RANK = { stop: 0, risk: 1, note: 2 };
@@ -44,16 +45,16 @@ export default function Compare() {
   // Крутиться не должен ни один контроллер на шине, а данные этого обязаны быть свежими
   const erpm = Math.max(...Object.values(all).map((x) => Math.abs(x.live?.erpm ?? 0)));
   const fresh = linked && Date.now() - (all[id]?.at ?? 0) < STALE_MS;
-  const spin = erpm > STILL;
+  const spin = spins(erpm);
   const checks: [boolean, string][] = [
     [!stop, stop ? t.fixStops : t.inLimits],
     [fresh, fresh ? t.linkYes : t.linkNo],
-    [!spin, spin ? t.wheelSpins(num(erpm)) : t.wheelStill],
+    [!spin, spin ? t.wheelSpins(turns(erpm)) : t.wheelStill],
   ];
   const unknown = jobNow()?.stage === 'unknown';
   const shut = stop ? t.fixStops : unknown ? t.checkFirst : !fresh || busy() ? t.hintLink : spin ? t.hintSpin : loading ? t.hintBusy : '';
   const go = () => {
-    skipped.set({ id: 0, names: [] });
+    skipped.set({ id: 0, own: [], absent: [] });
     void write();
     router.replace('/write');
   };
@@ -64,7 +65,8 @@ export default function Compare() {
           <View key={k} className={`py-3 pl-4 pr-2 ${i ? 'border-t border-separator' : ''}`}>
             <View className="flex-row items-center gap-2">
               <Pressable accessibilityRole="button" onPress={() => show({ kind: 'edit', key: k })} className="flex-1 min-h-12 active:opacity-70">
-                <Text className="text-[15px]" style={{ color: C.soft }}>{r.full(p)}</Text>
+                <Text className="text-[15px]" style={{ color: C.soft }}>{r.name(p)}</Text>
+                {!!r.twin(p) && <Text className="text-sm text-muted">{r.twin(p)}</Text>}
                 <Text className="text-xl leading-7" style={{ color: C.muted }}>
                   {r.show(p, now[k])}  →  <Text className="font-medium text-xl">{r.show(p, draft[k])}</Text>
                 </Text>
@@ -75,7 +77,7 @@ export default function Compare() {
           </View>
         ))}
       </Card>
-      {kept.id === id && kept.names.length > 0 && <Hint>{t.notCarried(kept.names.join(', '))}</Hint>}
+      {kept.id === id && <NotCarried {...kept} />}
       <View className="gap-2 px-1">
         {checks.map(([ok, name]) => (
           <View key={name} accessible className="flex-row items-center gap-2.5">

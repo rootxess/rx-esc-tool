@@ -21,7 +21,7 @@ export default function DashScreen() {
     };
   }, [focused]);
   useEffect(() => {
-    if (!joined) router.replace('/');
+    if (!joined) router.dismissTo('/');
   }, [joined]);
   return joined ? <><Awake /><Dash /></> : null;
 }

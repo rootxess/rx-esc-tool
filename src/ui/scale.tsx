@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
 import { num, t } from '../i18n';
+import { session } from '../session';
 import { C } from './colors';
 
 const TICKS = 90;
@@ -74,6 +75,8 @@ export function Scale({ width, n, label, share, color, old, peak }: Props) {
 }
 
 /** Что делает мотор, одним словом. Рекуперация выделена цветом. */
+/** Flipsky шлёт электрические обороты, FarDriver обороты мотора. */
+export const turns = (x: number) => `${num(x)} ${session().kind === 'fardriver' ? t.rpm : 'ERPM'}`;
 export function moving(watts: number, erpm: number) {
   const regen = watts < -20;
   return { regen, word: regen ? t.regen : watts > 20 ? t.accel : erpm ? t.coast : t.stopped };

@@ -34,7 +34,7 @@ function useDash() {
   const unit = r.alert?.big ? r.alert.unit! : r.speed === null ? t.watt : r.speedUnit;
   // Плитки, которых контроллер не даёт, пропускаем
   const shown = tiles.map((k, at) => ({ k, at, x: r.all[k] })).filter((x) => x.x).slice(0, see.tiles);
-  const side = r.lost ? t.ago(r.age) : word + (r.live?.gear ? `, ${r.live.gear}` : '');
+  const side = r.lost ? t.ago(r.age) : word;
   return { ...r, see, shown, main, unit, side, regen, ink: r.alert ? r.alert.tone : r.lost ? C.muted : C.fg };
 }
 type D = ReturnType<typeof useDash>;
@@ -231,8 +231,12 @@ function Wide() {
             {panel === true ? <DashSet wide close={() => setPanel(null)} /> : <Pick at={panel} close={() => setPanel(null)} />}
           </ScrollView>
         ) : aside ? (
-          <View className="flex-row flex-wrap justify-between content-between" style={{ width: aside, gap: 8 }}>
-            {d.shown.map(({ k, at, x }, i) => <Tile key={k} x={x!} mini={i > 1} d={d} bad={d.alert?.key === k} onPress={() => setPanel(at)} style={{ width: four ? (aside - 8) / 2 : aside, minHeight: 0, flexGrow: 1 }} />)}
+          <View style={{ width: aside, gap: 8 }}>
+            {(four ? [d.shown.slice(0, 2), d.shown.slice(2)] : d.shown.map((x) => [x])).map((row, n) => (
+              <View key={n} className="flex-row grow gap-2">
+                {row.map(({ k, at, x }) => <Tile key={k} x={x!} mini={four && n > 0} d={d} bad={d.alert?.key === k} onPress={() => setPanel(at)} style={{ flex: 1, minHeight: 0 }} />)}
+              </View>
+            ))}
           </View>
         ) : null}
       </View>

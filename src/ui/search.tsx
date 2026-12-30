@@ -8,11 +8,11 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, 
 import Svg, { Circle } from 'react-native-svg';
 import { needsLocation } from '../ble';
 import { t } from '../i18n';
-import { allow, connect, leave, retry, scan, tables, toList, turnOn, useSession } from '../session';
+import { allow, connect, leave, retry, scan, toList, turnOn, useSession } from '../session';
 import { useNow } from './clock';
 import { C } from './colors';
 import { Icon, Rows, Text, type IconName } from './kit';
-import { sendLog } from './home';
+import { LogHas, sendLog } from './home';
 import { Main as Big, Spare as Small } from './parts';
 import { Plug } from './plug';
 
@@ -111,7 +111,7 @@ function Around({ busy }: { busy: boolean }) {
     return (
       <>
         <Status icon="alert-circle" head={t.notFound} sub={t.bluetoothOn} />
-        <Rows rows={[{ key: 'p', head: t.powerOn, note: t.powerOnNote }, { key: 'c', head: t.closeOthers, note: t.closeOthersNote }]} />
+        <Rows rows={[{ key: 'p', head: t.powerOn, note: t.powerOnNote }, moduleTip(), { key: 'c', head: t.closeOthers, note: t.closeOthersNote }]} />
         <Main onPress={() => void scan()} off={wait > 0}>{again}</Main>
         <OpenCopy />
       </>
@@ -149,14 +149,14 @@ function Around({ busy }: { busy: boolean }) {
 function Joining({ reading }: { reading: boolean }) {
   const name = useSession((s) => s.device?.name ?? '');
   const n = useSession((s) => s.readCount);
-  const version = useSession((s) => `${s.version?.major}.${s.version?.minor}`);
-  const all = tables[version]?.params.length ?? 0;
+  const all = useSession((s) => s.readAll);
+  const far = useSession((s) => s.kind === 'fardriver');
   return (
     <>
       <View accessibilityLiveRegion="polite" className="items-center pt-5 pb-2.5">
         <Plug mode="wait" joined={reading} />
-        <Text className="font-semibold text-2xl leading-[29px] tracking-[-0.5px] mt-3.5">{reading ? t.reading : t.connecting}</Text>
-        <Text className="text-[15px] leading-[22px] text-muted mt-1">{reading && all ? t.readOf(n, all) : name}</Text>
+        <Text className="font-semibold text-2xl leading-[29px] tracking-[-0.5px] mt-3.5">{reading ? (far ? t.collecting : t.reading) : t.connecting}</Text>
+        <Text className="text-[15px] leading-[22px] text-muted mt-1">{reading && all ? (far ? t.partsOf(n, all) : t.readOf(n, all)) : name}</Text>
       </View>
       <Bar part={reading && all ? n / all : null} />
       <Spare onPress={() => void leave()}>{t.cancel}</Spare>
@@ -182,14 +182,19 @@ function Bar({ part }: { part: number | null }) {
   );
 }
 
+const moduleTip = () => ({ key: 'm', head: t.module, note: t.moduleNote });
+
 function Problem({ alien }: { alien: boolean }) {
+  // Модуль ответил, а контроллер за ним нет: похоже на разъём
+  const flipsky = useSession((s) => s.device?.kind === 'flipsky');
   return (
     <>
       <Status icon="alert-circle" head={alien ? t.alien : t.failed} sub={alien ? t.alienNote : ''} />
-      <Rows rows={[alien ? { key: 'a', head: t.alienTip, note: t.alienTipNote } : { key: 'f', head: t.failedTip, note: t.failedTipNote }]} />
+      <Rows rows={[...(alien && flipsky ? [moduleTip()] : []), alien ? { key: 'a', head: t.alienTip, note: t.alienTipNote } : { key: 'f', head: t.failedTip, note: t.failedTipNote }]} />
       <Main onPress={alien ? toList : () => void retry()}>{alien ? t.toList : t.retry}</Main>
       {!alien && <Spare onPress={toList}>{t.toList}</Spare>}
       <Spare icon="share" onPress={() => void sendLog()}>{t.sendLog}</Spare>
+      <LogHas />
     </>
   );
 }

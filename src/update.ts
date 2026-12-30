@@ -9,7 +9,7 @@ type Screens = { version: string; build: number; native: string; screens: File }
 type Release = { version: string; news: string[]; apk: File; light: Screens | null };
 type GitHub = { tag_name: string; body?: string; assets: { name: string; size: number; digest?: string | null }[] };
 type State = {
-  stage: 'idle' | 'check' | 'last' | 'out' | 'load' | 'ready' | 'offline';
+  stage: 'idle' | 'check' | 'last' | 'none' | 'out' | 'load' | 'ready' | 'offline';
   release: Release | null;
   got: number;
   broken: boolean;
@@ -59,7 +59,8 @@ export async function checkUpdate() {
     state.set({ release, stage: 'out' });
   } catch (e) {
     note(`update ${(e as Error).message}`);
-    state.set({ stage: 'offline' });
+    // 404: выпусков ещё нет или репозиторий закрыт
+    state.set({ stage: /http 404/.test((e as Error).message) ? 'none' : 'offline' });
   }
 }
 

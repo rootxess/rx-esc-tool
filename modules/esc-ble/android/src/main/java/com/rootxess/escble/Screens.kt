@@ -45,6 +45,8 @@ object Screens {
     looked = true
     val s = state(context)
     val build = s.optInt("build")
+    // Прежние пакеты убираем здесь: пока приложение не запустилось, ими никто не пользуется
+    dir(context).listFiles()?.forEach { if (it.isDirectory && it.name != "$build") it.deleteRecursively() }
     if (build == 0) return null
     val bundle = File(dir(context), "$build/index.android.bundle")
     val fits = build > apkBuild(context) && s.optString("native") == BuildConfig.NATIVE && bundle.isFile

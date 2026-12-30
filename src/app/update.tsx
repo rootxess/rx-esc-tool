@@ -20,7 +20,7 @@ export default function Update() {
   useEffect(() => {
     if (!release) void checkUpdate();
   }, []);
-  if (!release) return <SubScreen title={t.update} sub={t.updateInstalled(version)}><Text className="text-base px-1">{stage === 'offline' ? t.updateFail : stage === 'last' ? t.updateLast : t.updateChecking}</Text></SubScreen>;
+  if (!release) return <SubScreen title={t.update} sub={t.updateInstalled(version)}><Text className="text-base px-1">{stage === 'offline' ? t.updateFail : stage === 'last' ? t.updateLast : stage === 'none' ? t.updateNoPage : t.updateChecking}</Text></SubScreen>;
   const file = fileOf(release);
   const text = stage === 'load' ? t.updateGot(mb(got), mb(file.size)) : stage === 'ready' ? (file.kind === 'apk' ? t.updateReadyApk : t.updateReadyScreens) : broken ? t.updateBroken : t.updateSize(mb(file.size));
   const install = async () => setStop(!(await installUpdate()));

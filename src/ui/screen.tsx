@@ -5,13 +5,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fault, num, t } from '../i18n';
 import { hush, useSession } from '../session';
 import { nameOf, useTune } from '../tune';
-import { useJob } from '../tune/job';
+import { useJob, type Stage } from '../tune/job';
 import { C } from './colors';
 import { ISLAND } from './island';
 import { Icon, Text, Title } from './kit';
 import { Main } from './parts';
 import { pickController } from './sheets';
 
+/** Не больше отступа над заголовком, чтобы его не задеть. */
+const FADE = 12;
 /** bar: над островком видна плашка черновика. */
 export function Screen({ title, right, bar, children }: { title: string; right?: ReactNode; bar?: boolean; children: ReactNode }) {
   const { top, bottom } = useSafeAreaInsets();
@@ -27,6 +29,8 @@ export function Screen({ title, right, bar, children }: { title: string; right?:
         <Banners />
         {children}
       </ScrollView>
+      {/* Прокрутка гаснет, не доходя до часов и значков телефона */}
+      <View pointerEvents="none" className="absolute top-0 inset-x-0" style={{ height: top + FADE, experimental_backgroundImage: `linear-gradient(to bottom, ${C.bg} ${Math.round((top / (top + FADE)) * 100)}%, ${C.bg}00)` }} />
       {barred && <View pointerEvents="box-none" className="absolute left-5 right-5" style={{ bottom: bottom + ISLAND + 22 }}><DraftBar /></View>}
     </View>
   );
@@ -61,15 +65,16 @@ function Banner({ head, text, act, onPress }: { head: string; text: string; act:
     </View>
   );
 }
-/** Ошибка контроллера и запись, исход которой неизвестен. Видны на каждом разделе. */
+/** Ошибка контроллера и запись, которую надо довести до конца. Видны на каждом разделе. */
 export function Banners() {
   const alarm = useSession((s) => s.alarm);
   const many = useSession((s) => s.ids.length > 1);
   const job = useJob();
   const router = useRouter();
+  const heads: { [K in Stage]?: string } = { unknown: t.unconfirmed, temp: t.writtenTemp, reverted: t.notKept };
   return (
     <>
-      {job?.stage === 'unknown' && <Banner head={t.unconfirmed} text={job.name} act={t.open} onPress={() => router.push('/write')} />}
+      {job && heads[job.stage] && <Banner head={heads[job.stage]!} text={job.name} act={t.open} onPress={() => router.push('/write')} />}
       {alarm && <Banner head={(many ? `${nameOf(alarm.id)}: ` : '') + fault(alarm.live.fault)[0]} text={fault(alarm.live.fault)[1]} act={t.gotIt} onPress={hush} />}
     </>
   );
